@@ -5919,9 +5919,10 @@ var editAttContext = { studentId: null, dateStr: null };
       var grouped = {};
       (getActiveStudents() || []).filter(function(s) {
         if (isStudent && String(s.id).trim() !== String(studentIdLimit).trim()) return false;
-        var mSearch = !search || cleanName(s.name).includes(search) || String(s.id).includes(search);
-        var mGrade = (isGuest || search) ? true : (grade === 'ALL' || grade === 'NONE' || s.grade === grade);
-        var mClass = (isGuest || search) ? true : (cFilter === 'ALL' || (s.className || s.grade) === cFilter);
+        var mSearch = !search || cleanName(s.name).includes(search) || String(s.id).includes(search) ||
+          (/^\d+$/.test(search) && String(s.phone || '').replace(/\D/g, '').includes(search));
+        var mClass = cFilter === 'ALL' || (s.className || s.grade) === cFilter;
+        var mGrade = cFilter !== 'ALL' || grade === 'ALL' || grade === 'NONE' || s.grade === grade;
         return mSearch && mGrade && mClass;
       }).forEach(function(s) {
         var cName = s.className || s.grade || 'Chưa xếp';
@@ -8446,7 +8447,8 @@ function exportTuitionExcel() {
 
           records.forEach(function(r) {
             if (toStandardDateStr(r.date) !== dStr) return;
-            if (String(r.status || '').trim() !== 'Học bù') return;
+            var recordStatus = String(r.status || '').trim();
+            if (recordStatus !== 'Học bù' && recordStatus !== 'Có mặt') return;
 
             var student = findStu(r);
             if (!student) return;
@@ -8455,8 +8457,10 @@ function exportTuitionExcel() {
             if (origClass === cFilter) return;
 
             var recTargetClass = String(r.grade || r.className || '').replace(/^Lớp\s+/i, '').trim();
+            var legacyMakeUp = recordStatus === 'Có mặt' && recTargetClass && recTargetClass !== origClass && recTargetClass === cFilter;
+            if (recordStatus === 'Có mặt' && !legacyMakeUp) return;
             var sameGradePrefix = origClass.replace(/\D/g, '') === cFilter.replace(/\D/g, '');
-            if (recTargetClass === cFilter || ((!recTargetClass || recTargetClass === origClass) && sameGradePrefix)) {
+            if (recTargetClass === cFilter || (recordStatus === 'Học bù' && (!recTargetClass || recTargetClass === origClass) && sameGradePrefix)) {
               var alreadyAdded = dateMap[dStr].some(function(x) {
                 return formatStudentId(x.record.studentId) === formatStudentId(r.studentId);
               });
@@ -8473,6 +8477,23 @@ function exportTuitionExcel() {
         });
       }
 
+      var overviewSearchEl = document.getElementById('overviewSearch');
+      var overviewSearchTerm = cleanName(overviewSearchEl ? overviewSearchEl.value : '').trim();
+      if (overviewSearchTerm) {
+        Object.keys(dateMap).forEach(function(dStr) {
+          dateMap[dStr] = dateMap[dStr].filter(function(item) {
+            var st = activeStudents.find(function(s) {
+              return formatStudentId(s.id) === formatStudentId(item.studentId);
+            });
+            return cleanName(item.studentName).includes(overviewSearchTerm) ||
+              String(item.studentId || '').includes(overviewSearchTerm) ||
+              (/^\d+$/.test(overviewSearchTerm) &&
+                String(st && st.phone || '').replace(/\D/g, '').includes(overviewSearchTerm));
+          });
+          if (dateMap[dStr].length === 0) delete dateMap[dStr];
+        });
+      }
+
       var sortedDates = Object.keys(dateMap).sort().reverse();
 
       if (sortedDates.length === 0) {
@@ -8486,7 +8507,7 @@ function exportTuitionExcel() {
       function buildDayStudentRow(item, dStr, idx) {
         var r = item.record;
         var st = String(r.status || 'Có mặt').trim();
-        var isMakeUp = (st === 'Học bù');
+        var isMakeUp = Boolean(item.isMakeUp) || st === 'Học bù';
         var stuId = item.studentId || r.studentId || '';
         var cleanId = formatStudentId(stuId);
         var curNote = String(r.note || '').trim();
@@ -8539,9 +8560,16 @@ function exportTuitionExcel() {
         var groups = { 'Có mặt': [], 'Học bù': [], 'Báo bù': [], 'Vắng CP': [], 'Vắng KP': [] };
 
         dayRecords.forEach(function(item, idx) {
-          var st = String(item.record.status || '').trim();
-          if (groups[st] !== undefined) {
-            groups[st].push(buildDayStudentRow(item, dStr, idx));
+          var r = item.record || {};
+          var st = String(r.status || '').trim();
+          var sourceClass = String(item.origClass || '').replace(/^Lớp\s+/i, '').trim().toUpperCase();
+          var sessionClass = String(r.grade || r.className || '').replace(/^Lớp\s+/i, '').trim().toUpperCase();
+          var legacyMakeUp = st === 'Có mặt' && sourceClass && sessionClass &&
+            sessionClass !== sourceClass && /\d+[A-Z]/.test(sessionClass);
+          item.isMakeUp = st === 'Học bù' || legacyMakeUp;
+          var groupName = item.isMakeUp ? 'Học bù' : st;
+          if (groups[groupName] !== undefined) {
+            groups[groupName].push(buildDayStudentRow(item, dStr, idx));
           }
         });
 
@@ -8549,19 +8577,15 @@ function exportTuitionExcel() {
         var totalPresentCount = groups['Có mặt'].length + makeUpCount;
         var blocksHtml = [];
 
-        // 1. CỘT CÓ MẶT (Bao gồm học sinh chính khóa + Khung tím Học bù riêng biệt)
+        // 1. CỘT CÓ MẶT: học bù hiện thành khung tím riêng, không cộng vào số chính khóa.
         if (totalPresentCount > 0) {
-          var presentTitle = makeUpCount > 0
-            ? '🟢 Có mặt (' + totalPresentCount + ': ' + groups['Có mặt'].length + ' chính + ' + makeUpCount + ' bù)'
-            : '🟢 Có mặt (' + groups['Có mặt'].length + ')';
-
+          var presentTitle = '🟢 Có mặt (' + groups['Có mặt'].length + ')';
           var makeUpSectionHtml = makeUpCount > 0
-            ? '<div style="display:block !important;width:100% !important;box-sizing:border-box !important;margin-top:8px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:10px;padding:8px 8px 2px 8px;">' +
-                '<div style="font-weight:700;color:#6b21a8;font-size:11.5px;margin-bottom:6px;">🟣 Học bù (' + makeUpCount + ')</div>' +
+            ? '<div style="display:block !important;width:100% !important;box-sizing:border-box !important;margin-top:9px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:10px;padding:8px 8px 2px 8px;">' +
+                '<div style="font-weight:800;color:#6b21a8;font-size:11.5px;margin-bottom:6px;">🟣 Học bù (' + makeUpCount + ') · Có ghi lớp gốc</div>' +
                 '<div style="display:block !important;width:100% !important;">' + groups['Học bù'].join('') + '</div>' +
               '</div>'
             : '';
-
           blocksHtml.push(
             '<div style="flex:1 1 320px;min-width:0;width:100%;box-sizing:border-box;background:#ecfdf5;padding:' + (isMobile ? '8px 6px' : '14px') + ';border-radius:14px;border:1px solid #bbf7d0;">' +
               '<div style="font-weight:700;color:#065f46;border-bottom:1px solid #bbf7d0;padding-bottom:6px;margin-bottom:8px;font-size:12.5px;">' + presentTitle + '</div>' +
@@ -13358,7 +13382,7 @@ function mrvyOpenClassSeating(){
   try {openSeatingArrangementModal(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'}));}
   finally {window.getPresentStudentsForOverviewDate=orig;}
   var st=window.__seatingState;
-  st.className=cl;st.mrvyClassMode=true;st.students=list.slice();
+  st.className=cl;st.mrvyClassMode=true;st.students=list.slice();st.mrvyPlacementMode='near';
   var saved=(appData.scheduleNote && appData.scheduleNote.seatingLayouts||{})[cl];
   var top=document.querySelector('#seatingExamModal #seatingStatusBanner');
   if(top && !document.getElementById('mrvySaveSeatBtn')){
@@ -13367,7 +13391,9 @@ function mrvyOpenClassSeating(){
     '<button type="button" class="rounded-xl px-4 py-2 bg-indigo-100 text-indigo-900 font-bold" onclick="mrvyRestoreSeating()">↩ Tải sơ đồ đã lưu</button>';
     top.after(actions);
   }
-  if(saved)mrvyRestoreSeating();else window.renderSeatingBoard();
+  if(saved)mrvyRestoreSeating();else window.shuffleSeatingAction();
+  var placement=document.getElementById('mrvySeatPlacementSelect');
+  if(placement)placement.value=st.mrvyPlacementMode==='far'?'far':'near';
 }
 function mrvyRestoreSeating(){
   var st=window.__seatingState;var data=((appData.scheduleNote||{}).seatingLayouts||{})[st.className];
@@ -13671,7 +13697,8 @@ document.addEventListener('DOMContentLoaded',mrvyInsertArchivedButton);
     var btn=document.getElementById('mrvySaveSeatBtn');if(btn)btn.disabled=true;
     var data={colsGroup:x.colsGroup,rowsCount:x.rowsCount,seatsPerRow:x.seatsPerRow,mode:x.mode,
       studentIds:x.students.map(function(s){return String(s.id);}),
-      seatSlots:Array.isArray(x.mrvySeatMap)?x.mrvySeatMap.slice():null};
+      seatSlots:Array.isArray(x.mrvySeatMap)?x.mrvySeatMap.slice():null,
+      placementMode:x.mrvyPlacementMode==='far'?'far':'near'};
     google.script.run.withSuccessHandler(function(response){
       if(btn)btn.disabled=false;
       if(response && response.success===false){if(window.showToast)showToast(response.message||'Lỗi lưu sơ đồ',true);return;}
@@ -13680,7 +13707,7 @@ document.addEventListener('DOMContentLoaded',mrvyInsertArchivedButton);
       appData.scheduleNote.seatingLayouts[x.className]=data;
       if(window.showToast)showToast('Đã lưu vị trí từng ô lớp '+x.className+' lên Supabase!');
     }).withFailureHandler(function(err){if(btn)btn.disabled=false;if(window.showToast)showToast('Lỗi lưu sơ đồ: '+err.message,true);})
-      .saveClassSeating(sessionStorage.getItem('sessionToken'),x.className,data);
+      .saveClassSeating(sessionStorage.getItem('sessionToken')||localStorage.getItem('sessionToken'),x.className,data);
   };
   var restoreOld=window.mrvyRestoreSeating;
   if(typeof restoreOld==='function')window.mrvyRestoreSeating=function(){
@@ -14162,7 +14189,7 @@ window.addEventListener('keydown', function(evt) {
     var x = state();
     if (!Array.isArray(x.mrvyGridHistory)) x.mrvyGridHistory = [];
     if (Array.isArray(x.mrvySeatMap)) {
-      x.mrvyGridHistory.push({ rows: x.rowsCount, cols: x.colsGroup, map: x.mrvySeatMap.slice() });
+      x.mrvyGridHistory.push({ rows: x.rowsCount, cols: x.colsGroup, map: x.mrvySeatMap.slice(), placementMode:x.mrvyPlacementMode });
       if (x.mrvyGridHistory.length > 40) x.mrvyGridHistory.shift();
     }
   }
@@ -14178,6 +14205,7 @@ window.addEventListener('keydown', function(evt) {
     x.rowsCount = number(x.rowsCount, 6, 50);
     x.seatsPerRow = 1;
     x.mode = 'full';
+    x.mrvyPlacementMode = x.mrvyPlacementMode === 'far' ? 'far' : 'near';
     var rows = x.rowsCount, cols = x.colsGroup;
     var oldRows = x.mrvyGridRows, oldCols = x.mrvyGridCols;
     var old = x.mrvySeatMap;
@@ -14254,7 +14282,31 @@ window.addEventListener('keydown', function(evt) {
     }
     if (per) { per.value = '1'; per.parentElement.style.display = 'none'; }
     if (mode) { mode.value = 'full'; mode.parentElement.style.display = 'none'; }
+    var control = document.getElementById('mrvySeatPlacementControl');
+    if (!control && mode && mode.parentElement) {
+      control = make('label', null, 'display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:800;color:#475569;');
+      control.id = 'mrvySeatPlacementControl';
+      control.append('Cách xếp chỗ');
+      var select = make('select', null, 'background:white;border:1px solid #cbd5e1;border-radius:12px;padding:9px;font-size:12px;font-weight:800;color:#0f172a;');
+      select.id = 'mrvySeatPlacementSelect';
+      var near = new Option('Ngồi gần nhau · học thường', 'near');
+      var far = new Option('Tách xa nhau · kiểm tra', 'far');
+      select.add(near); select.add(far);
+      select.addEventListener('change', function() { window.mrvyChooseSeatingMode(select.value); });
+      control.append(select);
+      mode.parentElement.insertAdjacentElement('afterend', control);
+    }
+    var placementSelect = document.getElementById('mrvySeatPlacementSelect');
+    if (placementSelect) placementSelect.value = state().mrvyPlacementMode === 'far' ? 'far' : 'near';
   }
+
+  window.mrvyChooseSeatingMode = function(mode) {
+    var x = state(); if (!x) return;
+    var next = mode === 'far' ? 'far' : 'near';
+    if (x.mrvyPlacementMode === next) return;
+    x.mrvyPlacementMode = next;
+    window.shuffleSeatingAction();
+  };
 
   window.renderSeatingBoard = function () {
     var x = state(), board = document.getElementById('seatingBoardContent');
@@ -14266,7 +14318,7 @@ window.addEventListener('keydown', function(evt) {
     var title = titleEl && titleEl.value.trim() ? titleEl.value.trim() : defaultTitle;
     board.append(make('h2', title + ' – ' + (x.className || ''), 'font-size:21px;font-weight:900;color:#142645;text-align:center;margin:2px 0 12px;'));
     board.append(make('div', 'BẢNG / BỤC GIẢNG', 'background:#10233f;color:white;text-align:center;border-radius:10px;padding:10px;font-size:17px;font-weight:900;margin-bottom:8px;'));
-    board.append(make('div', x.rowsCount + ' hàng · ' + x.colsGroup + ' cột · ' + x.students.length + ' học sinh', 'text-align:center;color:#52627a;font-size:12px;margin-bottom:12px;'));
+    board.append(make('div', x.rowsCount + ' hàng · ' + x.colsGroup + ' cột · ' + x.students.length + ' học sinh · ' + (x.mrvyPlacementMode === 'far' ? 'Tách xa nhau để kiểm tra' : 'Ngồi gần nhau'), 'text-align:center;color:#52627a;font-size:12px;margin-bottom:12px;'));
     var scroll = make('div', null, 'overflow-x:auto;padding:2px 1px 10px;');
     var grid = make('div', null, 'display:grid;grid-template-columns:58px repeat(' + x.colsGroup + ',minmax(138px,1fr));gap:7px;min-width:' + (65 + 145 * x.colsGroup) + 'px;');
     grid.append(make('div', '', 'min-height:35px;'));
@@ -14357,13 +14409,48 @@ window.addEventListener('keydown', function(evt) {
     x.mrvyGridPicked = null;
     window.renderSeatingBoard();
   };
+  function spreadOutPositions(cols, rows, count) {
+    var primary = [], secondary = [];
+    for (var c = 0; c < cols; c++) for (var r = 0; r < rows; r++) {
+      var spot = { c: c, r: r, idx: c * rows + r, seed: Math.random() };
+      ((c + r) % 2 ? secondary : primary).push(spot);
+    }
+    if (secondary.length > primary.length) { var swap = primary; primary = secondary; secondary = swap; }
+    var used = [], result = [];
+    function choose(candidates) {
+      var best = null, bestScore = -Infinity;
+      candidates.forEach(function(p) {
+        if (used.includes(p.idx)) return;
+        var nearest = Infinity, adj = 0, diag = 0, totalDist = 0;
+        result.forEach(function(q) {
+          var dx = Math.abs(p.c - q.c), dy = Math.abs(p.r - q.r);
+          var sq = dx * dx + dy * dy;
+          nearest = Math.min(nearest, sq);
+          totalDist += sq;
+          if (dx + dy === 1) adj++;
+          if (dx === 1 && dy === 1) diag++;
+        });
+        var score = result.length ? (-adj * 10000 - diag * 150 + nearest * 8 + totalDist / result.length) : p.seed;
+        score += p.seed * 0.05;
+        if (score > bestScore) { bestScore = score; best = p; }
+      });
+      if (best) { used.push(best.idx); result.push(best); }
+    }
+    while (result.length < count && result.length < primary.length) choose(primary);
+    while (result.length < count && result.length < cols * rows) choose(secondary);
+    return result.map(function(p) { return p.idx; });
+  }
   window.shuffleSeatingAction = function () {
     var x = state(); if (!x) return;
     normalize(); remember();
     var ids = (x.students || []).map(idOf);
     for (var i = ids.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var temp = ids[i]; ids[i] = ids[j]; ids[j] = temp; }
     x.mrvySeatMap = Array(x.colsGroup * x.rowsCount).fill(null);
-    ids.slice(0, x.mrvySeatMap.length).forEach(function (id, k) { x.mrvySeatMap[k] = id; });
+    var positions = x.mrvyPlacementMode === 'far'
+      ? spreadOutPositions(x.colsGroup, x.rowsCount, Math.min(ids.length, x.mrvySeatMap.length))
+      : x.mrvySeatMap.map(function(_, i) { return i; });
+    positions.forEach(function(pos, i) { if (ids[i]) x.mrvySeatMap[pos] = ids[i]; });
+    x.mrvyAppliedPlacementMode = x.mrvyPlacementMode;
     x.mrvyGridPicked = null; x.cleared = false;
     window.renderSeatingBoard();
   };
@@ -14379,6 +14466,7 @@ window.addEventListener('keydown', function(evt) {
     var last = x.mrvyGridHistory.pop();
     x.rowsCount = last.rows; x.colsGroup = last.cols; x.seatsPerRow = 1; x.mode = 'full';
     x.mrvySeatMap = last.map.slice();
+    if (last.placementMode) x.mrvyPlacementMode = last.placementMode;
     x.mrvyGridRows = last.rows; x.mrvyGridCols = last.cols;
     x.mrvyGridPicked = null; x.cleared = false;
     patchInputs(); window.renderSeatingBoard();
@@ -14394,11 +14482,14 @@ window.addEventListener('keydown', function(evt) {
       x.mrvySeatMap = null;
       x.mrvyGridPicked = null;
       x.mrvyGridHistory = [];
+      x.mrvyPlacementMode = 'far';
+      x.mrvyAppliedPlacementMode = null;
     }
     var result = oldOpen.apply(this, arguments);
     if (document.getElementById('seatingExamModal')) {
       patchInputs();
-      window.renderSeatingBoard();
+      if (x && x.mrvyAppliedPlacementMode !== x.mrvyPlacementMode) window.shuffleSeatingAction();
+      else window.renderSeatingBoard();
     }
     return result;
   };
@@ -14429,10 +14520,64 @@ window.addEventListener('keydown', function(evt) {
       (data.studentIds || []).forEach(function (id, i) { if (i < map.length && valid.has(String(id))) map[i] = String(id); });
     }
     x.colsGroup = cols; x.rowsCount = oldRows; x.seatsPerRow = 1; x.mode = 'full';
+    x.mrvyPlacementMode = data.placementMode === 'far' ? 'far' : 'near';
     x.mrvySeatMap = map; x.mrvyGridRows = oldRows; x.mrvyGridCols = cols; x.mrvyGridReady = true;
     x.mrvyGridPicked = null; x.mrvyGridHistory = []; x.cleared = false;
     patchInputs(); window.renderSeatingBoard();
     if (typeof window.showToast === 'function') window.showToast('Đã tải sơ đồ lớp ' + x.className);
+  };
+
+
+  window.exportSeatingToImage = function () {
+    var capture = document.getElementById('seatingCaptureArea');
+    var x = state();
+    if (!capture || !x) return;
+    if (typeof window.html2canvas !== 'function') {
+      if (typeof window.showToast === 'function') window.showToast('Chưa tải được bộ xuất ảnh. Kiểm tra kết nối và thử lại.', true);
+      return;
+    }
+    var grid = capture.querySelector('#seatingBoardContent > div:last-child > div');
+    var fullWidth = Math.ceil(Math.max(capture.scrollWidth, grid ? grid.scrollWidth + 65 : 0, capture.getBoundingClientRect().width));
+    var fullHeight = Math.ceil(capture.scrollHeight);
+    if (fullWidth * 2 > 16000 || fullHeight * 2 > 16000) {
+      if (typeof window.showToast === 'function') window.showToast('Sơ đồ quá lớn để xuất ảnh ở độ nét cao. Giảm số hàng/cột rồi thử lại.', true);
+      return;
+    }
+    var opts = {
+      scale: 2,
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      width: fullWidth,
+      height: fullHeight,
+      windowWidth: Math.max(window.innerWidth, fullWidth + 100),
+      onclone: function (doc) {
+        var area = doc.getElementById('seatingCaptureArea');
+        if (!area) return;
+        area.style.width = fullWidth + 'px';
+        area.style.maxWidth = 'none';
+        area.style.overflow = 'visible';
+        area.style.height = 'auto';
+        var board = area.querySelector('#seatingBoardContent');
+        var scroll = board && board.lastElementChild;
+        if (scroll) {
+          scroll.style.overflowX = 'visible';
+          scroll.style.overflowY = 'visible';
+          scroll.style.width = (fullWidth - 44) + 'px';
+          scroll.style.maxWidth = 'none';
+        }
+      }
+    };
+    window.html2canvas(capture, opts).then(function (canvas) {
+      var link = document.createElement('a');
+      link.download = 'So_Do_' + String(x.className || 'Lop').replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + (x.dStr || 'TK') + '.png';
+      link.href = canvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (typeof window.showToast === 'function') window.showToast('Đã xuất toàn bộ sơ đồ, gồm cả các cột và ô trống.');
+    }).catch(function (e) {
+      if (typeof window.showToast === 'function') window.showToast('Không xuất được ảnh sơ đồ: ' + (e && e.message || e), true);
+    });
   };
 
   var save = window.mrvySaveSeating;
