@@ -448,7 +448,7 @@ async function getInitialData(supabase, token) {
     pdfData: r.file_pdf_data || ''
   }));
 
-  const scheduleNote = { tkbData: {}, noteTruong: [], noteNha: [], customStats: [] };
+  const scheduleNote = { tkbData: {}, noteTruong: [], noteNha: [], customStats: [], seatingLayouts: {} };
   let wheelPrizes = [];
   (ldData || []).forEach((r) => {
     const key = String(r.key_type || '').trim();
@@ -459,6 +459,10 @@ async function getInitialData(supabase, token) {
         else if (key === 'NOTE_NHA') scheduleNote.noteNha = JSON.parse(val);
         else if (key === 'TKB_DATA') scheduleNote.tkbData = JSON.parse(val);
         else if (key === 'CUSTOM_STATS') scheduleNote.customStats = JSON.parse(val);
+        else if (key === 'SEATING_LAYOUTS') {
+          const savedLayouts = JSON.parse(val);
+          if (savedLayouts && typeof savedLayouts === 'object' && !Array.isArray(savedLayouts)) scheduleNote.seatingLayouts = savedLayouts;
+        }
         else if (key === 'WHEEL_PRIZES') { const parsed = JSON.parse(val); if (Array.isArray(parsed)) wheelPrizes = parsed.filter(p => typeof p === 'string'); }
       } catch (e) {}
     }
@@ -1118,6 +1122,57 @@ export default async function handler(req, res) {
         await supabase.from('bai_viet').delete().eq('ma_bai', String(postId).trim());
         const data = await getInitialData(supabase, token);
         return res.json({ result: data });
+      }
+
+      case 'saveClassSeating': {
+        const [token, classNameInput, layout] = args;
+        await requireRole_(supabase, token, ['ADMIN']);
+        const className = String(classNameInput || '').trim();
+        if (!className || className.length > 60 || ['__proto__', 'prototype', 'constructor'].includes(className)) {
+          throw new Error('Lớp học không hợp lệ');
+        }
+        if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('Sơ đồ không hợp lệ');
+        const colsGroup = Number(layout.colsGroup);
+        const rowsCount = Number(layout.rowsCount);
+        const seatsPerRow = Number(layout.seatsPerRow);
+        if (![colsGroup, rowsCount, seatsPerRow].every(Number.isInteger) ||
+            colsGroup < 1 || colsGroup > 40 || rowsCount < 1 || rowsCount > 50 ||
+            seatsPerRow !== 1 || colsGroup * rowsCount > 2000) {
+          throw new Error('Số hàng/cột của sơ đồ không hợp lệ');
+        }
+        const studentIds = Array.isArray(layout.studentIds) ? layout.studentIds.map(id => String(id || '').trim()) : [];
+        if (studentIds.length > 2000 || studentIds.some(id => !id || id.length > 30) || new Set(studentIds).size !== studentIds.length) {
+          throw new Error('Danh sách mã học sinh không hợp lệ');
+        }
+        const allowedIds = new Set(studentIds);
+        const seatSlots = Array.isArray(layout.seatSlots) ? layout.seatSlots.map(id => id == null || id === '' ? null : String(id).trim()) : null;
+        if (!seatSlots || seatSlots.length !== colsGroup * rowsCount ||
+            seatSlots.some(id => id !== null && !allowedIds.has(id)) ||
+            new Set(seatSlots.filter(Boolean)).size !== seatSlots.filter(Boolean).length) {
+          throw new Error('Vị trí ghế không hợp lệ');
+        }
+        const safeLayout = {
+          colsGroup, rowsCount, seatsPerRow, mode: 'full',
+          placementMode: layout.placementMode === 'far' ? 'far' : 'near',
+          studentIds, seatSlots
+        };
+        const { data: existing, error: readError } = await supabase.from('lich_day')
+          .select('content_json').eq('key_type', 'SEATING_LAYOUTS').maybeSingle();
+        if (readError) throw new Error('Không đọc được sơ đồ hiện tại: ' + readError.message);
+        let saved = {};
+        if (existing && existing.content_json) {
+          try {
+            const parsed = JSON.parse(existing.content_json);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed;
+          } catch (_) { throw new Error('Dữ liệu sơ đồ đã lưu không hợp lệ, từ chối ghi đè'); }
+        }
+        const next = Object.assign(Object.create(null), saved);
+        next[className] = safeLayout;
+        const { error: writeError } = await supabase.from('lich_day').upsert({
+          key_type: 'SEATING_LAYOUTS', content_json: JSON.stringify(next)
+        }, { onConflict: 'key_type' });
+        if (writeError) throw new Error('Không lưu được sơ đồ lớp: ' + writeError.message);
+        return res.json({ result: { success: true } });
       }
 
       case 'saveLichDayAndNotes': {
