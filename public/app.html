@@ -924,6 +924,7 @@
                 <div class="flex justify-between border-t pt-1.5 text-purple-800"><span>Trạng thái / Quỹ dư:</span><span id="balStatus" class="font-mono">0 đ</span></div>
               </div>
 
+              <div id="mrvyReserveReceiptHint" class="hidden p-2.5 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-xs font-semibold"></div>
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Số Tiền Thu (*)</label>
                 <input type="text" id="feeAmount" inputmode="numeric" oninput="formatCurrencyInput(this)" required placeholder="VD: 500.000" class="w-full px-3 py-2 text-sm border rounded-lg font-mono font-bold text-emerald-700 bg-white">
@@ -1538,6 +1539,10 @@
     <div id="recMonthRow" class="hidden flex justify-between border-b pb-1.5">
       <span class="font-semibold text-slate-600">Tháng Thu Học Phí:</span>
       <b id="recMonth" class="text-slate-800 font-bold"></b>
+    </div>
+    <div id="mrvyReceiptBreakdownRow" class="hidden flex justify-between border-b pb-1.5 gap-2">
+      <span class="font-semibold text-slate-600 whitespace-nowrap">Đối chiếu tháng:</span>
+      <b id="mrvyReceiptBreakdown" class="text-blue-800 font-bold text-right"></b>
     </div>
     <div id="recMethodBox" class="flex justify-between border-b pb-1.5">
       <span class="font-semibold text-slate-600">Hình Thức Nộp:</span>
@@ -2341,8 +2346,15 @@
       document.getElementById('recMethodBox').classList.remove('hidden');
       document.getElementById('recMethod').innerText = t.method;
       document.getElementById('recNote').innerText = t.note || 'Không có';
+      var breakdownRow = document.getElementById('mrvyReceiptBreakdownRow');
+      var breakdownLabel = document.getElementById('mrvyReceiptBreakdown');
+      if (breakdownRow && breakdownLabel) {
+        var breakdown = mrvyFinanceReceiptBreakdown(student, t, idx);
+        breakdownLabel.innerText = breakdown;
+        breakdownRow.classList.toggle('hidden', !breakdown);
+      }
       
-      document.getElementById('recAmountLabel').innerText = "Số Tiền Thực Thu:";
+      document.getElementById('recAmountLabel').innerText = t.method === 'Quỹ còn dư' ? 'Thanh toán bằng quỹ dư:' : 'Số Tiền Thực Thu:';
       document.getElementById('recAmount').className = "text-base font-black text-emerald-700 font-mono";
       document.getElementById('recAmount').innerText = formatMoney(t.amount) + ' đ';
 
@@ -2453,6 +2465,7 @@
       document.getElementById('recStuAttendance').innerText = attSummary;
 
       if (document.getElementById('recMonthRow')) document.getElementById('recMonthRow').classList.add('hidden');
+      if (document.getElementById('mrvyReceiptBreakdownRow')) document.getElementById('mrvyReceiptBreakdownRow').classList.add('hidden');
       document.getElementById('recMethodBox').classList.add('hidden');
       document.getElementById('recNote').innerText = '(' + detailText + ')';
 
@@ -2834,6 +2847,8 @@
 
   var infoBox = document.getElementById('studentBalanceInfo');
   var feeAmountInput = document.getElementById('feeAmount');
+  var reserveHint = document.getElementById('mrvyReserveReceiptHint');
+  if (reserveHint) { reserveHint.classList.add('hidden'); reserveHint.textContent = ''; }
 
   if (!studentId) {
     if (infoBox) infoBox.classList.add('hidden');
@@ -2868,6 +2883,13 @@
 
     var statusEl = document.getElementById('balStatus');
     var methodEl = document.getElementById('feeMethod');
+    var mrvyAvailableReserve = mrvyFinanceReserveBefore(student, selectedMonth);
+    var mrvyStillDue = Math.max(0, targetMonthExp - paidInCurrentMonth);
+    var isSurplusReceiptSuggested = mrvyAvailableReserve > 0 && mrvyStillDue > 0 && targetMonthExp > 0;
+    if (isSurplusReceiptSuggested && reserveHint) {
+      reserveHint.textContent = 'Quỹ dư các tháng trước: ' + formatMoney(mrvyAvailableReserve) + ' đ. Phiếu này sẽ được tạo riêng theo hình thức Quỹ còn dư, có ghi chú và không cộng vào tiền mặt/chuyển khoản.';
+      reserveHint.classList.remove('hidden');
+    }
 
     // =========================================================
     // TRƯỜNG HỢP 1: HỌC SINH ĐANG CÓ CÔNG NỢ
@@ -2987,6 +3009,10 @@
       }
     }
 
+    if (isSurplusReceiptSuggested) {
+      if (methodEl) methodEl.value = 'Quỹ còn dư';
+      if (feeAmountInput) feeAmountInput.value = formatMoney(Math.min(mrvyAvailableReserve, mrvyStillDue));
+    }
     if (infoBox) {
       infoBox.classList.remove('hidden');
     }
@@ -3465,7 +3491,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
               if (isRealCash) {
                 monthReceiptCount++;
                 var amt = Number(t.amount) || 0;
-                grandTotal += amt;
+                if (t.method !== 'Quỹ còn dư') grandTotal += amt;
                 if (t.method === 'Tiền mặt') grandTM += amt; 
                 else if (t.method === 'Chuyển khoản') grandCK += amt;
                 if (amt > 0) paidStudentIds.add(t.studentId || cleanName(t.studentName));
@@ -3551,8 +3577,8 @@ function getStudentDebtDetails(student, targetMonthStr) {
             m++; if (m > 12) { m = 1; y++; }
           }
 
-          // CHỐT: Chỉ còn dư khi Tổng Tiền Mặt > Tổng Học Phí đến hiện tại
-          var trueSurplus = totalCashAll - expToNow;
+          // CHỐT: Chỉ hiển thị số dư thật tính theo phiếu phát sinh tới tháng chọn
+          var trueSurplus = mrvyFinanceSnapshot(s, selectedMonthStr).surplus;
 
           // Hộp xanh lá CHỈ HIỆN KHI: Thật sự dư tiền VÀ tiền đó không dính dáng đến hóa đơn tháng tương lai
           if (trueSurplus > 0 && !hasFutureRec) {
@@ -5484,6 +5510,83 @@ var editAttContext = { studentId: null, dateStr: null };
       renderAttendanceOverviewClass();
     }
     
+
+    // MRVY DISPLAY-ONLY BALANCE: dùng phiếu thu đã phát sinh tới tháng đang xem;
+    // không tính khoản thu được lập sau tháng đang chọn hoặc chỉ định cho tháng tương lai.
+    function mrvyFinanceMonthKey(label) {
+      var m = String(label || '').match(/(?:Tháng\s*)?(\d{1,2})\s*\/\s*(\d{4})/i);
+      if (!m) return 0;
+      var mm = Number(m[1]), yy = Number(m[2]);
+      return mm >= 1 && mm <= 12 && yy >= 2000 && yy <= 2200 ? yy * 12 + mm : 0;
+    }
+    function mrvyFinanceReceiptMonthKeys(label) {
+      var keys = [], pat = /(?:Tháng\s*)?(\d{1,2})\s*\/\s*(\d{4})/gi, m;
+      while ((m = pat.exec(String(label || ''))) !== null) {
+        var key = mrvyFinanceMonthKey(m[0]);
+        if (key) keys.push(key);
+      }
+      return keys;
+    }
+    function mrvyFinanceSnapshot(student, targetMonth, cutoffIndex) {
+      if (!student) return {cash:0,expected:0,surplus:0,shortfall:0};
+      var targetKey = mrvyFinanceMonthKey(targetMonth);
+      if (!targetKey) return {cash:0,expected:0,surplus:0,shortfall:0};
+      var targetYear = Math.floor((targetKey - 1) / 12), targetMo = targetKey - targetYear * 12;
+      var monthEnd = targetYear + '-' + String(targetMo).padStart(2,'0') + '-31';
+      var cash = 0, tuition = appData.tuition || [];
+      tuition.forEach(function(t, idx) {
+        if (typeof cutoffIndex === 'number' && idx > cutoffIndex) return;
+        if (!checkMatchStudent(student.id, t.studentId)) return;
+        if (t.method !== 'Tiền mặt' && t.method !== 'Chuyển khoản') return;
+        var date = toStandardDateStr(t.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > monthEnd) return;
+        var keys = mrvyFinanceReceiptMonthKeys(t.month);
+        if (keys.some(function(k) { return k > targetKey; })) return;
+        cash += Math.max(0, Number(t.amount) || 0);
+      });
+      var first = getStudentFirstAttendanceMonth(student);
+      var earliest = first ? first.year * 12 + first.month : targetKey - 96;
+      // Giữ dự phòng 8 năm để phản ánh các mức học phí cá nhân trước thời điểm bắt đầu.
+      earliest = Math.min(earliest, targetKey - 24);
+      var expected = 0;
+      for (var k = Math.max(2000 * 12 + 1, earliest); k <= targetKey; k++) {
+        var yy = Math.floor((k - 1) / 12), mm = k - yy * 12;
+        expected += Math.max(0, getStudentExpectedRateByMonth(student, 'Tháng ' + mm + '/' + yy) || 0);
+      }
+      return {cash:cash, expected:expected, surplus:Math.max(0,cash-expected), shortfall:Math.max(0,expected-cash)};
+    }
+    function mrvyFinanceReserveBefore(student, targetMonth) {
+      var key = mrvyFinanceMonthKey(targetMonth);
+      if (!key) return 0;
+      var year = Math.floor((key - 2) / 12), month = (key - 1) - year * 12;
+      var prev = 'Tháng ' + month + '/' + year;
+      return mrvyFinanceSnapshot(student, prev).surplus;
+    }
+    // Nội dung bổ sung trên biên lai, không thay đổi số tiền lưu hay phương pháp thu.
+    function mrvyFinanceReceiptBreakdown(student, receipt, receiptIndex) {
+      if (!student || !receipt) return '';
+      var keys = mrvyFinanceReceiptMonthKeys(receipt.month);
+      if (keys.length !== 1) return '';
+      var fee = getStudentExpectedRateByMonth(student, receipt.month);
+      if (!(fee > 0)) return '';
+      var currentKey = keys[0], paid = 0;
+      (appData.tuition || []).forEach(function(t, idx) {
+        if (idx > receiptIndex || !checkMatchStudent(student.id, t.studentId)) return;
+        var k = mrvyFinanceReceiptMonthKeys(t.month);
+        if (k.length !== 1 || k[0] !== currentKey) return;
+        if (!['Tiền mặt','Chuyển khoản','Quỹ còn dư'].includes(t.method)) return;
+        paid += Math.max(0, Number(t.amount) || 0);
+      });
+      var shortfall = Math.max(0, fee - paid);
+      var balance = mrvyFinanceSnapshot(student, receipt.month, receiptIndex);
+      var m = String(receipt.month).match(/(\d{1,2})\s*\/\s*\d{4}/);
+      var label = 'T' + (m ? Number(m[1]) : '') + ': ' + formatMoney(Math.min(paid,fee)) + ' đ';
+      if (receipt.method === 'Quỹ còn dư') return label + ' · Thanh toán bằng quỹ dư' + (shortfall > 0 ? ' · Thiếu ' + formatMoney(shortfall) + ' đ' : '');
+      if (shortfall > 0) return label + ' · Thiếu ' + formatMoney(shortfall) + ' đ';
+      if (balance.surplus > 0) return label + ' · Dư ' + formatMoney(balance.surplus) + ' đ';
+      return label + ' · Đã đủ';
+    }
+
     function renderGuestFullStudentProfile(s, selectedMonth) {
       // STUDENT/GUEST: không hiển thị ghi chú tự do trong hồ sơ; dữ liệu gốc giữ nguyên cho Admin.
       var profileViewerRole = currentUser ? String(currentUser.role || '').toUpperCase() : '';
@@ -5510,12 +5613,14 @@ var editAttContext = { studentId: null, dateStr: null };
       }
 
       var totalDebt = validDebtMonths.reduce(function(sum, m) { return sum + m.debtAmount; }, 0);
+      var displayReserve = mrvyFinanceSnapshot(s, calculationMonth).surplus;
       // Với học sinh NGHỈ, số nợ trên hồ sơ chỉ lấy từ ghi chú đã chốt.
       // Phần tính học phí học sinh đang học giữ nguyên hoàn toàn.
       if (/NGHỈ|NGHI/.test(String(s.statusNghi || '').toUpperCase())) {
         var frozen = parseSavedLeaveDebt(s);
         totalDebt = frozen.totalDebt || 0;
         validDebtMonths = totalDebt > 0 ? [{month:'Nợ đã chốt khi nghỉ', debtAmount:totalDebt}] : [];
+        displayReserve = 0;
       }
 
       var qrBlockHtml = '';
@@ -5563,6 +5668,7 @@ var editAttContext = { studentId: null, dateStr: null };
               '<div>' +
                 '<div class="font-black text-emerald-900 text-sm uppercase">Đã hoàn thành học phí</div>' +
                 '<div class="text-xs text-emerald-700 font-medium">Học sinh không có khoản nợ nào tính đến ' + calculationMonth + '.</div>' +
+                (displayReserve > 0 ? '<div class="text-xs font-black text-blue-700 mt-1">Quỹ dư được bảo lưu: ' + formatMoney(displayReserve) + ' đ</div>' : '') +
               '</div>' +
             '</div>' +
           '</div>';
@@ -5745,7 +5851,7 @@ var editAttContext = { studentId: null, dateStr: null };
           return '<tr class="border-b border-slate-100 hover:bg-slate-50">' +
             '<td class="p-2.5 text-center font-bold text-slate-400">' + (i + 1) + '</td>' +
             '<td class="p-2.5 font-medium text-slate-700 whitespace-nowrap">' + formatDateWithDay(t.date) + '</td>' +
-            '<td class="p-2.5 font-bold text-blue-800 whitespace-nowrap">' + (t.month || '-') + '</td>' +
+            '<td class="p-2.5 font-bold text-blue-800">' + (t.month || '-') + (mrvyFinanceReceiptBreakdown(s, t, item.idx) ? '<div class="text-[10px] font-semibold text-indigo-700 mt-0.5">' + mrvyFinanceReceiptBreakdown(s, t, item.idx) + '</div>' : '') + '</td>' +
             '<td class="p-2.5 font-mono font-black text-emerald-700 whitespace-nowrap">' + formatMoney(t.amount) + ' đ</td>' +
             '<td class="p-2.5"><span class="px-2 py-0.5 rounded text-[11px] ' + methodStyle + '">' + (t.method || '-') + '</span>' +
               (!hideViewerNotes && t.note ? '<div class="text-[11px] text-slate-500 italic mt-0.5">' + t.note + '</div>' : '') +
@@ -6344,7 +6450,7 @@ var editAttContext = { studentId: null, dateStr: null };
       var className = student ? (student.className || student.grade) : '';
 
       if (method === 'Quỹ còn dư' && !note) {
-        note = 'Trừ từ quỹ tiền dư đợt trước';
+        note = 'Thanh toán bằng quỹ dư chuyển từ tháng trước';
       }
 
       var payload = { 
@@ -6374,6 +6480,8 @@ var editAttContext = { studentId: null, dateStr: null };
         
         var balInfo = document.getElementById('studentBalanceInfo');
         if (balInfo) balInfo.classList.add('hidden');
+        var quya = document.getElementById('mrvyReserveReceiptHint');
+        if (quya) { quya.classList.add('hidden'); quya.textContent = ''; }
       }
 
       function scrollToHistoryTable() {
@@ -6388,7 +6496,7 @@ var editAttContext = { studentId: null, dateStr: null };
       // =========================================================
       var todayStr = new Date().toISOString().split('T')[0];
       if (!appData.tuition) appData.tuition = [];
-      appData.tuition.push({
+      if (method !== 'Quỹ còn dư') appData.tuition.push({
         date: todayStr,
         studentName: studentName,
         amount: amount,
@@ -6399,7 +6507,7 @@ var editAttContext = { studentId: null, dateStr: null };
         studentId: studentId
       });
 
-      resetTuitionForm();
+      if (method !== 'Quỹ còn dư') resetTuitionForm();
       // CHỈ RENDER LẠI TAB HỌC PHÍ ĐỂ GIỮ NGUYÊN BỘ LỌC CỦA NGƯỜI DÙNG
       renderTuitionAll(); 
       showToast('Đang đồng bộ phiếu thu lên hệ thống...');
@@ -6413,13 +6521,14 @@ var editAttContext = { studentId: null, dateStr: null };
           .withSuccessHandler(function(data) {
             if (data) {
               appData = data;
+              if (method === 'Quỹ còn dư') resetTuitionForm();
               renderTuitionAll(); // Cập nhật lại một lần nữa để khớp 100% dữ liệu server
             }
             if (btn) {
               btn.disabled = false;
               btn.innerHTML = '<i class="fa-solid fa-receipt"></i> Nhập biên lai';
             }
-            showToast('✓ Đã lưu phiếu thu trên Google Sheet thành công!');
+            showToast(method === 'Quỹ còn dư' ? '✓ Đã tạo phiếu thu thanh toán bằng quỹ dư.' : '✓ Đã lưu phiếu thu thành công!');
           })
           .withFailureHandler(function(err) {
             if (btn) {
