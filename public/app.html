@@ -3846,7 +3846,10 @@ function getStudentDebtDetails(student, targetMonthStr) {
         } else if (debtInfo.totalDebt > 0) {
           feeStatusHtml = '<span class="font-bold text-red-600 bg-red-50 px-2.5 py-1 rounded-lg border border-red-200">Thiếu: ' + formatMoney(debtInfo.totalDebt) + ' đ</span>';
         } else {
-          feeStatusHtml = '<span class="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">Đã đủ (0 đ)</span>';
+          var listedReserve = typeof mrvyFinanceSnapshot === 'function' ? mrvyFinanceSnapshot(s, selectedMonthStr).surplus : 0;
+          feeStatusHtml = listedReserve > 0
+            ? '<span class="inline-flex flex-col items-start gap-0.5 font-bold text-purple-800 bg-purple-100 px-2.5 py-1 rounded-lg border border-purple-300"><span>Đã đủ</span><span class="text-[11px] whitespace-nowrap">Dư: ' + formatMoney(listedReserve) + ' đ</span></span>'
+            : '<span class="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">Đã đủ (0 đ)</span>';
         }
 
         var actionButtons = '';
@@ -5884,10 +5887,10 @@ var editAttContext = { studentId: null, dateStr: null };
         }
       });
 
-      // Oldest receipt first. Same-day receipts follow the order saved by Supabase.
+      // Newest receipt first for display; keep original indices for accounting breakdown.
       allStudentTuition.sort(function(a, b) {
-        var dateOrder = toStandardDateStr(a.data.date).localeCompare(toStandardDateStr(b.data.date));
-        return dateOrder || a.idx - b.idx;
+        var dateOrder = toStandardDateStr(b.data.date).localeCompare(toStandardDateStr(a.data.date));
+        return dateOrder || b.idx - a.idx;
       });
 
       var tuitionRowsHtml = '';
@@ -6394,10 +6397,10 @@ var editAttContext = { studentId: null, dateStr: null };
         }
       }
 
-      // Keep receipts in the real issue sequence, including multiple receipts on the same date.
+      // Display newest receipts first; retain each original index for the receipt action and breakdown.
       filtered.sort(function(a,b) {
-        var dateOrder = toStandardDateStr(a.data.date).localeCompare(toStandardDateStr(b.data.date));
-        return dateOrder || a.originalIndex - b.originalIndex;
+        var dateOrder = toStandardDateStr(b.data.date).localeCompare(toStandardDateStr(a.data.date));
+        return dateOrder || b.originalIndex - a.originalIndex;
       });
 
       if (filtered.length === 0) {
