@@ -497,6 +497,75 @@ async function getInitialData(supabase, token) {
   };
 }
 
+
+// MRVY: chứng từ dùng quỹ dư phải được xác minh phía máy chủ theo mức học phí hiện có.
+function mrvyMonthKey_(label) {
+  const m = String(label || '').match(/(?:Tháng\s*)?(\d{1,2})\s*\/\s*(\d{4})/i);
+  if (!m) return 0;
+  const month=Number(m[1]),year=Number(m[2]);
+  return month>=1 && month<=12 && year>=2000 && year<=2200 ? year*12+month : 0;
+}
+function mrvyReceiptMonths_(label) {
+  const matches=[...String(label || '').matchAll(/(?:Tháng\s*)?(\d{1,2})\s*\/\s*(\d{4})/gi)];
+  return matches.map(m=>mrvyMonthKey_(m[0])).filter(Boolean);
+}
+function mrvyExpectedFee_(stu, rates, monthKey) {
+  const yy=Math.floor((monthKey-1)/12), mm=monthKey-yy*12;
+  const matchingMonth=r=>mrvyMonthKey_(r.thang)===monthKey;
+  const last=list=>list.length?Number(list[list.length-1].muc_gia)||0:null;
+  const person=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='STUDENT' && formatStudentId(r.key)===formatStudentId(stu.ma_hs) && matchingMonth(r)));
+  if(person!==null) return Math.max(0,person);
+  const start=mrvyMonthKey_(stu.thang_bat_dau);
+  if (!start || monthKey<start || /DOI|ĐỢI/i.test(String(stu.lop||''))) return 0;
+  const cl=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='CLASS' && String(r.key||'').trim().toUpperCase()===String(stu.lop||'').trim().toUpperCase() && matchingMonth(r)));
+  if(cl!==null)return Math.max(0,cl);
+  const grade=String(stu.truong_khoi||'').match(/(?:6|7|8|9|10|11|12)/)?.[0]||'';
+  const gr=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='GRADE' && String(r.key||'').includes(grade) && grade && matchingMonth(r)));
+  return Math.max(0,gr||0);
+}
+async function mrvyValidateReserveReceipt_(supabase, feeData) {
+  const id=formatStudentId(feeData?.studentId);
+  const targetKey=mrvyMonthKey_(feeData?.month);
+  if (!id || !targetKey || mrvyReceiptMonths_(feeData?.month).length!==1) throw new Error('Tháng hoặc mã HS không hợp lệ để trích quỹ dư');
+  const {data:stu,error:stuErr}=await supabase.from('hoc_sinh').select('*').eq('ma_hs',id).maybeSingle();
+  if(stuErr || !stu || studentInactive_(stu)) throw new Error('Học sinh không còn đủ điều kiện lập phiếu quỹ dư');
+  const {data:rateRows,error:rateErr}=await supabase.from('cau_hinh').select('loai,key,thang,muc_gia,id').in('loai',['STUDENT','CLASS','GRADE']).order('id',{ascending:true});
+  if(rateErr) throw new Error('Không đối chiếu được mức học phí: '+rateErr.message);
+  const receipts=[];
+  for (let i=0;;i+=1000){
+    const {data,error}=await supabase.from('hoc_phi').select('id,ngay_thu,so_tien,hinh_thuc,thang').eq('ma_hs',id).order('id',{ascending:true}).range(i,i+999);
+    if(error)throw new Error('Không đọc được lịch sử phiếu thu: '+error.message);
+    receipts.push(...(data||[]));
+    if(!data || data.length<1000)break;
+  }
+  const start=mrvyMonthKey_(stu.thang_bat_dau);
+  const earliest=Math.max(2000*12+1,Math.min(start || targetKey-96,targetKey-24));
+  let expectedBefore=0;
+  for(let key=earliest;key<targetKey;key++)expectedBefore+=mrvyExpectedFee_(stu,rateRows||[],key);
+  const targetExpected=mrvyExpectedFee_(stu,rateRows||[],targetKey);
+  if(targetExpected<=0)throw new Error('Chưa có mức học phí hợp lệ cho tháng cần trích quỹ');
+  const yyyy=Math.floor((targetKey-1)/12), month=targetKey-yyyy*12;
+  const monthStart=yyyy+'-'+String(month).padStart(2,'0')+'-01';
+  let priorCash=0,targetPaid=0;
+  for(const rec of receipts){
+    const keys=mrvyReceiptMonths_(rec.thang);
+    const method=String(rec.hinh_thuc||'');
+    const amt=Math.max(0,Number(rec.so_tien)||0);
+    if((method==='Tiền mặt'||method==='Chuyển khoản') && String(rec.ngay_thu||'').slice(0,10)<monthStart && !keys.some(k=>k>=targetKey))priorCash+=amt;
+    if(keys.includes(targetKey)) {
+      if(keys.length!==1)throw new Error('Đã có phiếu thu gộp chứa tháng này; hãy đối chiếu thủ công để tránh trích quỹ trùng.');
+      if(['Tiền mặt','Chuyển khoản','Quỹ còn dư'].includes(method))targetPaid+=amt;
+      if(method==='Quỹ còn dư')throw new Error('Tháng này đã có phiếu thanh toán bằng quỹ dư; không tự lập phiếu thứ hai.');
+    }
+  }
+  const available=Math.max(0,priorCash-expectedBefore), need=Math.max(0,targetExpected-targetPaid);
+  const amount=Number(feeData?.amount);
+  if(!Number.isSafeInteger(amount)||amount<=0||amount>available||amount>need){
+    throw new Error('Số tiền trích quỹ vượt quỹ dư/tháng còn thiếu. Vui lòng tải lại dữ liệu trước khi lập phiếu.');
+  }
+  return {id,student:stu,amount};
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
@@ -1024,6 +1093,17 @@ export default async function handler(req, res) {
         const [token, feeData] = args;
         await requireRole_(supabase, token, ['ADMIN']);
         const todayStr = getTodayVN();
+        if (String(feeData.method || '') === 'Quỹ còn dư') {
+          const checked = await mrvyValidateReserveReceipt_(supabase,feeData);
+          const note = 'Thanh toán bằng quỹ dư chuyển từ các tháng trước' + (feeData.note && !/quỹ dư/i.test(String(feeData.note)) ? ' | ' + String(feeData.note).trim().slice(0,120) : '');
+          const {error}=await supabase.from('hoc_phi').insert({
+            ngay_thu:todayStr,so_tien:checked.amount,hinh_thuc:'Quỹ còn dư',
+            thang:String(feeData.month).trim(),lop:String(checked.student.lop||''),
+            ghi_chu:note,ma_hs:checked.id
+          });
+          if(error)throw new Error('Không tạo được phiếu thanh toán bằng quỹ dư: '+error.message);
+          return res.json({result:await getInitialData(supabase,token)});
+        }
         await supabase.from('hoc_phi').insert({
           ngay_thu: todayStr,
           so_tien: Number(feeData.amount) || 0,
