@@ -9292,134 +9292,258 @@ var currentCalYear = new Date().getFullYear();
       renderCalendarGrid();
     }
 
-    // 1. THUẬT TOÁN TÍNH NGÀY ÂM LỊCH CHUẨN VIỆT NAM (GMT+7)
-    function getLunarDate(d, m, y) {
-      var a = Math.floor((14 - m) / 12);
-      var yPrime = y + 4800 - a;
-      var mPrime = m + 12 * a - 3;
-      var jd = d + Math.floor((153 * mPrime + 2) / 5) + 365 * yPrime + Math.floor(yPrime / 4) - Math.floor(yPrime / 100) + Math.floor(yPrime / 400) - 32045;
-      
-      var daysSinceNewMoon = jd - 2451550.09;
-      var newMoons = Math.floor(daysSinceNewMoon / 29.53058867);
-      var phase = daysSinceNewMoon - newMoons * 29.53058867;
-      var lunarDay = Math.floor(phase) + 1;
-      if (lunarDay > 30) lunarDay = 30;
-
-      var lunarMonth = ((newMoons + 2) % 12) + 1;
-      if (lunarMonth <= 0) lunarMonth += 12;
-
-      return { day: lunarDay, month: lunarMonth, year: y };
+    function mrvyJdn_(day, month, year) {
+      var a = Math.floor((14 - month) / 12);
+      var yy = year + 4800 - a;
+      var mm = month + 12 * a - 3;
+      var jdn = day + Math.floor((153 * mm + 2) / 5) + 365 * yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) - 32045;
+      if (jdn < 2299161) jdn = day + Math.floor((153 * mm + 2) / 5) + 365 * yy + Math.floor(yy / 4) - 32083;
+      return jdn;
     }
 
-    // 2. TỰ ĐỘNG XÁC ĐỊNH TẤT CẢ CÁC NGÀY NGHỈ LỄ TẠI VIỆT NAM
-    function checkVietnamHoliday(day, month, year) {
-      // Ngày lễ Dương lịch cố định
-      if (month === 1 && day === 1) return 'Tết Dương Lịch';
-      if (month === 4 && day === 30) return 'Giải phóng miền Nam (30/4)';
-      if (month === 5 && day === 1) return 'Quốc tế Lao động (1/5)';
-      if (month === 9 && (day === 1 || day === 2 || day === 3)) return 'Lễ Quốc Khánh (2/9)';
+    function mrvyNewMoon_(k) {
+      var t = k / 1236.85, t2 = t * t, t3 = t2 * t, rad = Math.PI / 180;
+      var jd = 2415020.75933 + 29.53058868 * k + 0.0001178 * t2 - 0.000000155 * t3;
+      jd += 0.00033 * Math.sin((166.56 + 132.87 * t - 0.009173 * t2) * rad);
+      var m = 359.2242 + 29.10535608 * k - 0.0000333 * t2 - 0.00000347 * t3;
+      var mp = 306.0253 + 385.81691806 * k + 0.0107306 * t2 + 0.00001236 * t3;
+      var f = 21.2964 + 390.67050646 * k - 0.0016528 * t2 - 0.00000239 * t3;
+      var c = (0.1734 - 0.000393 * t) * Math.sin(m * rad) + 0.0021 * Math.sin(2 * m * rad);
+      c -= 0.4068 * Math.sin(mp * rad) - 0.0161 * Math.sin(2 * mp * rad);
+      c -= 0.0004 * Math.sin(3 * mp * rad);
+      c += 0.0104 * Math.sin(2 * f * rad) - 0.0051 * Math.sin((m + mp) * rad);
+      c -= 0.0074 * Math.sin((m - mp) * rad);
+      c += 0.0004 * Math.sin((2 * f + m) * rad) - 0.0004 * Math.sin((2 * f - m) * rad);
+      c -= 0.0006 * Math.sin((2 * f + mp) * rad) - 0.0010 * Math.sin((2 * f - mp) * rad);
+      c += 0.0005 * Math.sin((2 * mp + m) * rad);
+      var dt = t < -11
+        ? 0.001 + 0.000839 * t + 0.0002261 * t2 - 0.00000845 * t3 - 0.000000081 * t2 * t2
+        : -0.000278 + 0.000265 * t + 0.000262 * t2;
+      return Math.floor(jd + c - dt + 0.5 + 7 / 24);
+    }
 
-      // Ngày lễ Âm lịch tự động tính
+    function mrvySunSector_(jdn) {
+      var t = (jdn - 2451545.5 - 7 / 24) / 36525;
+      var t2 = t * t, rad = Math.PI / 180;
+      var m = 357.52910 + 35999.05030 * t - 0.0001559 * t2 - 0.00000048 * t2 * t;
+      var l = 280.46645 + 36000.76983 * t + 0.0003032 * t2;
+      l += (1.914600 - 0.004817 * t - 0.000014 * t2) * Math.sin(m * rad);
+      l += (0.019993 - 0.000101 * t) * Math.sin(2 * m * rad) + 0.000290 * Math.sin(3 * m * rad);
+      var normalized = (l % 360 + 360) % 360;
+      return Math.floor(normalized / 30);
+    }
+
+    function mrvyLunarMonth11_(year) {
+      var k = Math.floor((mrvyJdn_(31, 12, year) - 2415021) / 29.530588853);
+      var moon = mrvyNewMoon_(k);
+      return mrvySunSector_(moon) >= 9 ? mrvyNewMoon_(k - 1) : moon;
+    }
+
+    function mrvyLeapOffset_(a11) {
+      var k = Math.floor(0.5 + (a11 - 2415021.076998695) / 29.530588853);
+      var i = 1, previous, sector = mrvySunSector_(mrvyNewMoon_(k + i));
+      do {
+        previous = sector;
+        i++;
+        sector = mrvySunSector_(mrvyNewMoon_(k + i));
+      } while (sector !== previous && i < 14);
+      return i - 1;
+    }
+
+    function getLunarDate(day, month, year) {
+      var jd = mrvyJdn_(day, month, year);
+      var k = Math.floor((jd - 2415021.076998695) / 29.530588853);
+      var start = mrvyNewMoon_(k + 1);
+      if (start > jd) start = mrvyNewMoon_(k);
+      if (start > jd) start = mrvyNewMoon_(k - 1);
+      var a11 = mrvyLunarMonth11_(year), b11 = a11, ly;
+      if (a11 >= start) {
+        ly = year;
+        a11 = mrvyLunarMonth11_(year - 1);
+      } else {
+        ly = year + 1;
+        b11 = mrvyLunarMonth11_(year + 1);
+      }
+      var difference = Math.floor((start - a11) / 29);
+      var lunarMonth = difference + 11, leap = 0;
+      if (b11 - a11 > 365) {
+        var leapOffset = mrvyLeapOffset_(a11);
+        if (difference >= leapOffset) {
+          lunarMonth = difference + 10;
+          if (difference === leapOffset) leap = 1;
+        }
+      }
+      if (lunarMonth > 12) lunarMonth -= 12;
+      if (lunarMonth >= 11 && difference < 4) ly--;
+      return { day: jd - start + 1, month: lunarMonth, year: ly, leap: leap };
+    }
+
+    function mrvyHolidayEvents_(day, month, year) {
+      var result = [];
+      var seen = Object.create(null);
+      function add(name, type) {
+        var key = type + ':' + name;
+        if (!seen[key]) {
+          seen[key] = true;
+          result.push({ name: name, type: type });
+        }
+      }
+
+      var solarKey = month + '-' + day;
+      var solarDate = year + '-' + ('0' + month).slice(-2) + '-' + ('0' + day).slice(-2);
+      var yearlyPublic = {
+        '1-1': 'Tết Dương lịch',
+        '4-30': 'Ngày Giải phóng miền Nam, thống nhất đất nước',
+        '5-1': 'Ngày Quốc tế Lao động',
+        '9-2': 'Quốc khánh Việt Nam'
+      };
+      var yearlyObservances = {
+        '1-9': 'Ngày Học sinh - Sinh viên Việt Nam',
+        '2-3': 'Ngày thành lập Đảng Cộng sản Việt Nam',
+        '2-14': 'Lễ tình nhân',
+        '2-27': 'Ngày Thầy thuốc Việt Nam',
+        '3-8': 'Ngày Quốc tế Phụ nữ',
+        '3-20': 'Ngày Quốc tế Hạnh phúc',
+        '3-26': 'Ngày thành lập Đoàn TNCS Hồ Chí Minh',
+        '4-21': 'Ngày Sách và Văn hóa đọc Việt Nam',
+        '5-7': 'Chiến thắng Điện Biên Phủ',
+        '5-19': 'Ngày sinh Chủ tịch Hồ Chí Minh',
+        '6-1': 'Ngày Quốc tế Thiếu nhi',
+        '6-28': 'Ngày Gia đình Việt Nam',
+        '8-19': 'Ngày Cách mạng Tháng Tám',
+        '9-5': 'Ngày khai giảng truyền thống',
+        '10-10': 'Ngày Giải phóng Thủ đô',
+        '10-20': 'Ngày Phụ nữ Việt Nam',
+        '11-20': 'Ngày Nhà giáo Việt Nam',
+        '12-22': 'Ngày thành lập Quân đội Nhân dân Việt Nam',
+        '12-25': 'Lễ Giáng sinh'
+      };
+
+      if (yearlyPublic[solarKey]) add(yearlyPublic[solarKey], 'public');
+      if (solarKey === '11-24' && year >= 2026) {
+        add('Ngày Văn hóa Việt Nam (24/11)', 'public');
+      }
+      if (solarKey === '7-27') {
+        if (year >= 2027) add('Ngày Tổ quốc tri ân - Ngày Thương binh, Liệt sĩ (27/7)', 'public');
+        else add('Ngày Thương binh - Liệt sĩ', 'traditional');
+      }
+      if (yearlyObservances[solarKey]) add(yearlyObservances[solarKey], 'traditional');
+
+      var knownPublicSchedules = {
+        2026: [
+          ['2026-02-14', '2026-02-22', 'Kỳ nghỉ Tết Nguyên đán 2026 (lịch đã công bố)'],
+          ['2026-09-01', '2026-09-01', 'Ngày nghỉ Quốc khánh liền kề năm 2026']
+        ],
+        2027: [
+          ['2027-02-04', '2027-02-10', 'Kỳ nghỉ Tết Nguyên đán 2027 (lịch đã công bố)'],
+          ['2027-05-03', '2027-05-03', 'Ngày nghỉ bù dịp 1/5 năm 2027'],
+          ['2027-09-03', '2027-09-03', 'Ngày nghỉ Quốc khánh liền kề năm 2027']
+        ]
+      };
+      (knownPublicSchedules[year] || []).forEach(function(period) {
+        if (solarDate >= period[0] && solarDate <= period[1]) add(period[2], 'public');
+      });
+
       var lunar = getLunarDate(day, month, year);
-
-      // Giỗ Tổ Hùng Vương (10/3 Âm lịch)
-      if (lunar.month === 3 && lunar.day === 10) return 'Giỗ Tổ Hùng Vương (10/3 ÂL)';
-
-      // Nghỉ Tết Âm Lịch (28 Tết đến Mùng 5 Tết)
-      if (lunar.month === 12 && lunar.day >= 28) return 'Nghỉ Tết Âm Lịch (' + lunar.day + ' Tết)';
-      if (lunar.month === 1 && lunar.day <= 5) return 'Mùng ' + lunar.day + ' Tết Âm Lịch';
-
-      return '';
+      if (!lunar.leap) {
+        var lunarKey = lunar.month + '-' + lunar.day;
+        var yearlyLunar = {
+          '1-10': 'Ngày vía Thần Tài (10 tháng Giêng)',
+          '1-15': 'Rằm tháng Giêng - Tết Nguyên tiêu',
+          '3-3': 'Tết Hàn thực (3/3 âm lịch)',
+          '3-10': 'Giỗ Tổ Hùng Vương (10/3 âm lịch)',
+          '4-15': 'Lễ Phật đản (15/4 âm lịch)',
+          '5-5': 'Tết Đoan Ngọ (5/5 âm lịch)',
+          '7-7': 'Lễ Thất Tịch (7/7 âm lịch)',
+          '7-15': 'Lễ Vu Lan - Rằm tháng Bảy',
+          '8-15': 'Tết Trung thu (15/8 âm lịch)',
+          '9-9': 'Tết Trùng Cửu (9/9 âm lịch)',
+          '12-15': 'Rằm tháng Chạp',
+          '12-23': 'Tết Ông Công, Ông Táo (23 tháng Chạp)'
+        };
+        if (lunar.month === 1 && lunar.day === 1) {
+          add('Mùng 1 Tết Nguyên đán', 'public');
+        } else if (lunar.month === 1 && lunar.day >= 2 && lunar.day <= 5) {
+          add('Mùng ' + lunar.day + ' Tết Nguyên đán', 'traditional');
+        }
+        if (yearlyLunar[lunarKey]) {
+          add(yearlyLunar[lunarKey], lunarKey === '3-10' ? 'public' : 'traditional');
+        }
+        if (lunar.month === 12) {
+          var tomorrow = new Date(year, month - 1, day + 1, 12);
+          var nextLunar = getLunarDate(tomorrow.getDate(), tomorrow.getMonth() + 1, tomorrow.getFullYear());
+          if (nextLunar.month === 1 && nextLunar.day === 1 && !nextLunar.leap) {
+            add('Giao thừa - ngày cuối tháng Chạp', 'traditional');
+          }
+        }
+      }
+      return result;
     }
 
-    // 3. HÀM HIỂN THỊ LỊCH THÁNG VỚI NGÀY LỄ NỔI BẬT RÕ NÉT
+    function checkVietnamHoliday(day, month, year) {
+      return mrvyHolidayEvents_(day, month, year).map(function(item) { return item.name; }).join(' • ');
+    }
+
+    function mrvyCalendarEscape_(text) {
+      return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     function renderCalendarGrid() {
       var grid = document.getElementById('calDaysGrid');
       var title = document.getElementById('calMonthYearTitle');
       var summary = document.getElementById('calWeekdaySummary');
       if (!grid || !title) return;
-
-      var currentDisplayMonth = currentCalMonth + 1;
-      title.innerText = 'Tháng ' + currentDisplayMonth + '/' + currentCalYear;
-
-      var firstDayIndex = new Date(currentCalYear, currentCalMonth, 1).getDay();
-      var startOffset = (firstDayIndex === 0) ? 6 : (firstDayIndex - 1);
-      var totalDays = new Date(currentCalYear, currentCalMonth + 1, 0).getDate();
-
-      var targetDayOfWeek = selectedCalDate.getDay();
-      var sameWeekdayCount = 0;
-      var holidaysInMonth = [];
-
+      var month = currentCalMonth + 1;
+      title.textContent = 'Tháng ' + month + '/' + currentCalYear;
+      var firstWeekday = new Date(currentCalYear, currentCalMonth, 1).getDay();
+      var offset = (firstWeekday + 6) % 7;
+      var lastDay = new Date(currentCalYear, currentCalMonth + 1, 0).getDate();
+      var chosenWeekday = selectedCalDate.getDay();
+      var weekdayCount = 0;
+      var found = [];
       var html = '';
-
-      for (var b = 0; b < startOffset; b++) {
-        html += '<div class="h-8"></div>';
+      for (var blank = 0; blank < offset; blank++) html += '<div class="h-10"></div>';
+      for (var d = 1; d <= lastDay; d++) {
+        var date = new Date(currentCalYear, currentCalMonth, d);
+        var events = mrvyHolidayEvents_(d, month, currentCalYear);
+        var lunar = getLunarDate(d, month, currentCalYear);
+        var publicDay = events.some(function(event) { return event.type === 'public'; });
+        var chosen = selectedCalDate.getFullYear() === currentCalYear && selectedCalDate.getMonth() === currentCalMonth && selectedCalDate.getDate() === d;
+        var sameWeekday = date.getDay() === chosenWeekday;
+        if (sameWeekday) weekdayCount++;
+        if (events.length) found.push({ day: d, events: events });
+        var classes = 'h-10 flex flex-col items-center justify-center rounded-lg cursor-pointer transition text-xs relative border ';
+        if (chosen) classes += 'bg-emerald-600 text-white border-emerald-500 font-black ring-2 ring-emerald-200 ';
+        else if (publicDay) classes += 'bg-red-100 text-red-800 border-red-300 font-bold hover:bg-red-200 ';
+        else if (events.length) classes += 'bg-violet-50 text-violet-800 border-violet-200 font-semibold hover:bg-violet-100 ';
+        else if (sameWeekday) classes += 'bg-amber-100 text-amber-900 border-amber-300 font-bold hover:bg-amber-200 ';
+        else classes += 'text-slate-700 border-transparent hover:bg-slate-100 ';
+        var lunarText = lunar.day === 1 ? '1/' + lunar.month : String(lunar.day);
+        var tooltip = 'Ngày ' + d + '/' + month + '/' + currentCalYear + ' • Âm lịch: ' + lunar.day + '/' + lunar.month + '/' + lunar.year + (lunar.leap ? ' (tháng nhuận)' : '');
+        if (events.length) tooltip += ' • ' + events.map(function(event) { return event.name; }).join(' • ');
+        html += '<div onclick="selectCalDay(' + d + ')" class="' + classes + '" title="' + mrvyCalendarEscape_(tooltip) + '">' +
+          '<span class="leading-tight">' + d + '</span>' +
+          '<span class="text-[9px] opacity-70 leading-tight">' + lunarText + (lunar.leap ? 'N' : '') + '</span>' +
+          (events.length ? '<span class="w-1.5 h-1.5 rounded-full absolute right-0.5 top-0.5 ' + (chosen ? 'bg-white' : publicDay ? 'bg-red-600' : 'bg-violet-500') + '"></span>' : '') +
+          '</div>';
       }
-
-      for (var d = 1; d <= totalDays; d++) {
-        var iterDate = new Date(currentCalYear, currentCalMonth, d);
-        var iterDayOfWeek = iterDate.getDay();
-
-        var holidayName = checkVietnamHoliday(d, currentDisplayMonth, currentCalYear);
-        if (holidayName) {
-          holidaysInMonth.push({ day: d, name: holidayName });
-        }
-
-        var isSelected = (selectedCalDate.getFullYear() === currentCalYear && 
-                          selectedCalDate.getMonth() === currentCalMonth && 
-                          selectedCalDate.getDate() === d);
-
-        var isSameWeekday = (iterDayOfWeek === targetDayOfWeek);
-        if (isSameWeekday) sameWeekdayCount++;
-
-        var cellClass = "h-8 flex flex-col items-center justify-center rounded-lg cursor-pointer transition text-xs relative ";
-        var holidayBadge = '';
-
-        if (isSelected) {
-          cellClass += "bg-emerald-600 text-white font-black shadow-md ring-2 ring-emerald-300 scale-105";
-        } else if (isSameWeekday) {
-          cellClass += "bg-amber-100 text-amber-900 font-bold border border-amber-300 hover:bg-amber-200";
-        } else {
-          cellClass += "text-slate-700 hover:bg-slate-100";
-        }
-
-        // ĐỊNH DẠNG NGÀY LỄ: Chữ đen đậm rõ nét trên nền đỏ nhạt có viền
-        if (holidayName) {
-          if (!isSelected) {
-            cellClass += " !text-slate-900 !font-extrabold bg-red-100 border border-red-300";
-          }
-          holidayBadge = '<span class="w-1.5 h-1.5 rounded-full ' + (isSelected ? 'bg-white' : 'bg-red-600') + ' absolute bottom-0.5"></span>';
-        }
-
-        var tooltip = (holidayName ? ('🚩 ' + holidayName + ' - ') : '') + 'Ngày ' + d + '/' + currentDisplayMonth;
-
-        html += '<div onclick="selectCalDay(' + d + ')" class="' + cellClass + '" title="' + tooltip + '">' + 
-                  '<span>' + d + '</span>' + 
-                  holidayBadge + 
-                '</div>';
-      }
-
       grid.innerHTML = html;
-
-      var weekdayNames = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
-      var chosenDayName = weekdayNames[targetDayOfWeek];
-
-      var holidayNoticeText = '';
-      if (holidaysInMonth.length > 0) {
-        var listHtml = holidaysInMonth.map(function(h) {
-          return '<span class="text-red-600 font-bold">• Ngày ' + h.day + ': ' + h.name + '</span>';
-        }).join('<br>');
-
-        holidayNoticeText = '<div class="mt-2 pt-2 border-t border-emerald-200/80 text-[11px] text-left leading-relaxed">' +
-                              '<b class="text-red-700 uppercase">🚩 Lịch nghỉ lễ tháng này:</b><br>' + listHtml +
-                            '</div>';
-      }
-
-      if (summary) {
-        summary.innerHTML = '<div>Tháng ' + currentDisplayMonth + '/' + currentCalYear + ' có <b class="text-emerald-700 text-sm">' + sameWeekdayCount + '</b> ngày <b>' + chosenDayName + '</b></div>' +
-                            '<div class="text-[10px] text-slate-500 mt-0.5">Màu vàng: Cùng thứ • <span class="text-red-600 font-bold">Màu đỏ: Ngày Lễ</span></div>' +
-                            holidayNoticeText;
-      }
+      if (!summary) return;
+      var weekdays = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+      var officialItems = [], observanceItems = [];
+      found.forEach(function(item) {
+        item.events.forEach(function(event) {
+          var label = '<div class="mb-0.5">• ' + item.day + '/' + month + ': ' + mrvyCalendarEscape_(event.name) + '</div>';
+          if (event.type === 'public') officialItems.push(label);
+          else observanceItems.push(label);
+        });
+      });
+      summary.innerHTML =
+        '<div>Tháng ' + month + '/' + currentCalYear + ' có <b class="text-emerald-700 text-sm">' + weekdayCount + '</b> ngày <b>' + weekdays[chosenWeekday] + '</b></div>' +
+        '<div class="text-[10px] text-slate-500 mt-1">Âm lịch: chữ nhỏ dưới ngày • <span class="font-bold text-red-700">Đỏ: Ngày lễ</span> • <span class="font-bold text-violet-700">Tím: Kỷ niệm, phong tục</span> • Vàng: Cùng thứ</div>' +
+        (officialItems.length ? '<div class="mt-2 pt-2 border-t border-emerald-200 text-left text-[11px]"><b class="text-red-700">NGÀY LỄ / KỲ NGHỈ ĐÃ CÔNG BỐ</b><div class="mt-1 text-red-700 leading-relaxed">' + officialItems.join('') + '</div></div>' : '') +
+        (observanceItems.length ? '<div class="mt-2 pt-2 border-t border-emerald-200 text-left text-[11px]"><b class="text-violet-800">NGÀY KỶ NIỆM / LỄ TRUYỀN THỐNG</b><div class="mt-1 text-violet-800 leading-relaxed">' + observanceItems.join('') + '</div></div>' : '') +
+        '<div class="text-left mt-2 text-[10px] text-slate-500 italic">Ngày lễ âm/dương lịch tự tính hằng năm (UTC+7), không cần cập nhật dữ liệu theo năm. Các kỳ nghỉ cụ thể chỉ hiện khi đã có lịch công bố; không dự đoán ngày nghỉ bù hoặc lịch nghỉ học.</div>';
     }
 
 
@@ -12599,7 +12723,7 @@ function applyGuestStudentLock() {
 
   <!-- POPUP LỊCH THÁNG & ĐẾM BUỔI HỌC -->
 <div id="calendarMonthModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden animate-fadeIn">
+  <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm max-h-[92vh] overflow-hidden flex flex-col animate-fadeIn">
     <!-- Header Modal -->
     <div class="bg-[#112D4E] text-white px-4 py-3 flex items-center justify-between">
       <div class="flex items-center gap-2">
@@ -12617,7 +12741,7 @@ function applyGuestStudentLock() {
     </div>
 
     <!-- Lưới ngày trong tuần -->
-    <div class="p-4 space-y-3">
+    <div class="p-4 space-y-3 min-h-0 overflow-y-auto custom-scrollbar">
       <div class="grid grid-cols-7 gap-1 text-center font-bold text-[11px] text-slate-500 border-b pb-2">
         <span>T2</span>
         <span>T3</span>
