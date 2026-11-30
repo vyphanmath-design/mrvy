@@ -2810,7 +2810,7 @@
 
       if (selectStu) selectStu.value = studentId;
       if (methodEl) methodEl.value = 'Tiền mặt';
-      if (feeNoteInput) feeNoteInput.value = '(' + detailMonthsText + ')';
+      if (feeNoteInput) feeNoteInput.value = '';
       
       if (selectMonth) {
         var exists = Array.from(selectMonth.options).some(function(opt) { return opt.value === allMonthsStr; });
