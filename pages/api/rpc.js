@@ -566,6 +566,48 @@ async function mrvyValidateReserveReceipt_(supabase, feeData) {
   return {id,student:stu,amount};
 }
 
+// THĂNG NĂM HỌC: xét công nợ trên dữ liệu mới nhất trước khi xóa lịch sử.
+// Giữ cùng nguyên tắc getStudentDebtDetails trong app: tổng tiền thực đóng
+// (không tính phiếu Quỹ còn dư) trừ toàn bộ mức học phí phát sinh đến tháng hiện tại.
+function mrvyPromotionDebt_(student, rates, receipts, targetKey) {
+  const year=Math.floor((targetKey-1)/12);
+  let earliest=(year-2)*12+1;
+  for(const r of rates) {
+    const key=mrvyMonthKey_(r.thang);
+    if(key && key<earliest) earliest=key;
+  }
+  const first=mrvyMonthKey_(student.thang_bat_dau);
+  if(first && first<earliest) earliest=first;
+  let expected=0;
+  for(let key=Math.max(2000*12+1,earliest);key<=targetKey;key++) {
+    expected+=mrvyExpectedFee_(student,rates,key);
+  }
+  const cash=receipts.reduce((sum,r)=>{
+    return sum+(['Tiền mặt','Chuyển khoản'].includes(String(r.hinh_thuc||''))
+      ? (Number(r.so_tien)||0) : 0);
+  },0);
+  if(!Number.isSafeInteger(expected) || !Number.isSafeInteger(cash) || expected<0 || cash<0)
+    throw new Error('Không thể xác minh được số tiền học phí để thăng lớp');
+  return {expected,cash,debt:Math.max(0,expected-cash),reserve:Math.max(0,cash-expected)};
+}
+
+function mrvyPromotionWaiting_(value) {
+  return /ĐỢI|\bDOI\b|TẠM/i.test(String(value||'').toUpperCase());
+}
+
+async function mrvyPromotionReceipts_(supabase,id) {
+  const receipts=[];
+  for(let offset=0;;offset+=1000){
+    const {data,error}=await supabase.from('hoc_phi')
+      .select('id,so_tien,hinh_thuc').eq('ma_hs',id)
+      .order('id',{ascending:true}).range(offset,offset+999);
+    if(error)throw new Error('Không đọc được phiếu thu của HS '+id+': '+error.message);
+    receipts.push(...(data||[]));
+    if(!data||data.length<1000)break;
+  }
+  return receipts;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
@@ -807,6 +849,59 @@ export default async function handler(req, res) {
 
         const data = await getInitialData(supabase, token);
         return res.json({ result: data });
+      }
+
+      case 'promoteWaitingStudents': {
+        const [token,rawIds]=args;
+        await requireRole_(supabase,token,['ADMIN']);
+        if(!Array.isArray(rawIds)||rawIds.length===0||rawIds.length>500)
+          throw new Error('Danh sách thăng năm học phải có 1–500 học sinh');
+        const ids=[...new Set(rawIds.map(formatStudentId))];
+        if(ids.some(id=>!/^[0-9]{3}$/.test(id)))throw new Error('Có mã học sinh không hợp lệ');
+        const {data:students,error:stuErr}=await supabase.from('hoc_sinh')
+          .select('ma_hs,ho_va_ten,truong_khoi,lop,trang_thai,ghi_chu,thang_bat_dau')
+          .in('ma_hs',ids);
+        if(stuErr)throw new Error('Không đọc được hồ sơ trước khi thăng: '+stuErr.message);
+        const {data:rates,error:ratesErr}=await supabase.from('cau_hinh')
+          .select('id,loai,key,thang,muc_gia')
+          .in('loai',['STUDENT','CLASS','GRADE']).order('id',{ascending:true});
+        if(ratesErr)throw new Error('Không kiểm tra được mức học phí: '+ratesErr.message);
+        const vnParts=new Intl.DateTimeFormat('en-US',{
+          timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'numeric'
+        }).formatToParts(new Date());
+        const year=Number(vnParts.find(p=>p.type==='year').value);
+        const month=Number(vnParts.find(p=>p.type==='month').value);
+        const targetKey=year*12+month;
+        const byId=new Map((students||[]).map(s=>[formatStudentId(s.ma_hs),s]));
+        const skipped=[],proof=[];
+        for(const id of ids){
+          const stu=byId.get(id);
+          if(!stu){skipped.push({id,reason:'Không tìm thấy hồ sơ'});continue;}
+          const grade=Number(String(stu.truong_khoi||'').match(/\d+/)?.[0]);
+          if(studentInactive_(stu) || mrvyPromotionWaiting_(stu.lop) || mrvyPromotionWaiting_(stu.truong_khoi)) {
+            skipped.push({id,reason:'Đã nghỉ hoặc đang ở lớp Đợi'});continue;
+          }
+          if(!Number.isInteger(grade)||grade<6||grade>12){
+            skipped.push({id,reason:'Khối học không hợp lệ'});continue;
+          }
+          const receipts=await mrvyPromotionReceipts_(supabase,id);
+          const balance=mrvyPromotionDebt_(stu,rates||[],receipts,targetKey);
+          if(balance.debt>0){
+            skipped.push({id,reason:'Còn nợ '+balance.debt.toLocaleString('vi-VN')+' đ; cần xử lý nghỉ/chốt nợ riêng'});
+            continue;
+          }
+          proof.push({id,grade:stu.truong_khoi||'',className:stu.lop||'',cashTotal:balance.cash});
+        }
+        if(!proof.length)return res.json({result:{success:true,processed:0,graduated:0,skipped,data:null}});
+        // Xóa và đổi lớp trong một giao dịch PostgreSQL. Nếu SQL chưa được cài,
+        // thao tác sẽ báo lỗi, hoàn toàn không được fallback sang xóa từng bảng.
+        const {data:atomic,error:atomicErr}=await supabase.rpc('mrvy_promote_waiting_atomic',{p_rows:proof});
+        if(atomicErr)throw new Error('Không thực hiện được giao dịch thăng lớp: '+atomicErr.message);
+        // Giao dịch đã hoàn tất: lỗi tải lại dữ liệu không được báo là lỗi xóa.
+        let snapshot=null;
+        try { snapshot=await getInitialData(supabase,token); } catch(_reloadError) {}
+        return res.json({result:{success:true,processed:Number(atomic?.processed||0),
+          graduated:Number(atomic?.graduated||0),skipped,data:snapshot}});
       }
 
       case 'updateStudent': {
