@@ -8831,64 +8831,126 @@ function exportTuitionExcel() {
       }).join('');
     }
 
-    function promoteSelectedOrAllStudents(targetStudentId) {
-      var studentsToProcess = [];
-      
+    var mrvyPromotingYear = false;
+
+    async function promoteSelectedOrAllStudents(targetStudentId) {
+      if (mrvyPromotingYear) return;
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') {
+        showToast('Chỉ Admin được thực hiện Thăng Lớp Đợi.', true);
+        return;
+      }
+      var waitingText = function(value) {
+        return /ĐỢI|\bDOI\b|TẠM/i.test(String(value || '').toUpperCase());
+      };
+      var isEligible = function(s) {
+        if (!s || waitingText(s.className) || waitingText(s.grade)) return false;
+        var st = String(s.statusNghi || '').toUpperCase();
+        var note = String(s.note || '').toUpperCase();
+        return !(/NGHỈ|NGHI/.test(st) || /ĐÃ NGHỈ HỌC|NGHỈ TỪ NGÀY/.test(note));
+      };
+      var allStudents = (appData.students || []);
+      var requested = [];
       if (targetStudentId) {
-        var s = (getActiveStudents() || []).find(function(x) { return String(x.id) === String(targetStudentId); });
-        if (s) studentsToProcess.push(s);
+        requested = allStudents.filter(function(s) {
+          return formatStudentId(s.id) === formatStudentId(targetStudentId);
+        });
       } else {
-        var gF = document.getElementById('filterGrade') ? document.getElementById('filterGrade').value : 'ALL';
-        var cF = document.getElementById('filterClass') ? document.getElementById('filterClass').value : 'ALL';
-        studentsToProcess = (getActiveStudents() || []).filter(function(s) {
-          var matchGrade = (gF === 'ALL' || gF === 'NONE' || s.grade === gF);
-          var matchClass = (cF === 'ALL' || !cF || s.className === cF);
-          return matchGrade && matchClass;
+        var gradeEl = document.getElementById('filterGrade');
+        var classEl = document.getElementById('filterClass');
+        var searchEl = document.getElementById('searchStudent');
+        var grade = gradeEl ? gradeEl.value : 'NONE';
+        var klass = classEl ? classEl.value : 'ALL';
+        var search = String(searchEl ? searchEl.value : '').trim().toLowerCase();
+        if (!grade || grade === 'NONE') {
+          showToast('Hãy chọn một khối hoặc Tất cả trước khi thăng lớp.', true);
+          return;
+        }
+        requested = allStudents.filter(function(s) {
+          var gradeOK = grade === 'ALL' || s.grade === grade;
+          var classOK = !klass || klass === 'ALL' || s.className === klass;
+          var searchOK = !search || String(s.name || '').toLowerCase().includes(search) ||
+            String(s.id || '').includes(search) || String(s.phone || '').includes(search);
+          return gradeOK && classOK && searchOK;
         });
       }
-
-      if (studentsToProcess.length === 0) return showToast('Không tìm thấy học sinh nào để xử lý!', true);
-
-      var countProcessed = 0;
-      var countDeleted = 0;
-      var lastNewGrade = '';
-
-      studentsToProcess.forEach(function(s) {
-        var num = parseInt(String(s.grade || '').replace(/\D/g, ''), 10);
-        
-        if (num >= 12 || String(s.grade || '').toUpperCase().includes('12')) {
-          if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run.deleteStudentFromSheet(s.id);
-          }
-          countDeleted++;
-        } else if (!isNaN(num)) {
-          var nextNum = num + 1;
-          var newGrade = 'Khối ' + nextNum;
-          var newClass = nextNum + ' Đợi';
-          
-          s.grade = newGrade;
-          s.className = newClass;
-          lastNewGrade = newGrade;
-          countProcessed++;
-
-          if (typeof google !== 'undefined' && google.script && google.script.run) {
-            var payload = {
-              id: s.id, name: s.name, grade: newGrade, className: newClass, school: s.school || '', phone: s.phone || '', parentPhone: s.parentPhone || '', note: s.note || ''
-            };
-            google.script.run.updateStudent(payload);
+      var eligible = requested.filter(isEligible);
+      var excludedWaiting = requested.filter(function(s) { return !isEligible(s); }).length;
+      if (!eligible.length) {
+        showToast('Không có học sinh đang học đủ điều kiện; học sinh lớp Đợi hoặc đã nghỉ được bỏ qua.', true);
+        return;
+      }
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone:'Asia/Ho_Chi_Minh', year:'numeric', month:'numeric'
+      }).formatToParts(new Date());
+      var month = Number(parts.find(function(p) { return p.type === 'month'; }).value);
+      var year = Number(parts.find(function(p) { return p.type === 'year'; }).value);
+      var monthStr = 'Tháng ' + month + '/' + year;
+      var owe = [], promote = [], reserves = 0;
+      eligible.forEach(function(s) {
+        var grade = Number(String(s.grade || '').match(/\d+/)?.[0]);
+        if (!Number.isInteger(grade) || grade < 6 || grade > 12) return;
+        var detail = getStudentDebtDetails(s, monthStr);
+        if (detail.totalDebt > 0) {
+          owe.push({name:s.name, id:s.id, debt:detail.totalDebt});
+        } else {
+          promote.push(s);
+          if (typeof mrvyFinanceSnapshot === 'function') {
+            reserves += Math.max(0, mrvyFinanceSnapshot(s, monthStr).surplus || 0);
           }
         }
       });
-
-      var gradeSelect = document.getElementById('filterGrade');
-      if (gradeSelect && lastNewGrade) {
-        gradeSelect.value = lastNewGrade;
-        if (typeof onGradeFilterChange === 'function') { onGradeFilterChange(); }
-      } else {
-        renderStudentsTable();
+      if (!promote.length) {
+        showToast('Không có học sinh đủ điều kiện. Có ' + owe.length + ' HS còn nợ cần xử lý nghỉ/chốt nợ riêng.', true);
+        return;
       }
-
-      showToast('Đã đồng bộ thành công cả Khối mới và Lớp mới lên Google Sheet!');
+      var graduates = promote.filter(function(s) { return Number(String(s.grade).match(/\d+/)?.[0]) === 12; }).length;
+      var message = 'XÁC NHẬN KẾT THÚC NĂM HỌC\n\n' +
+        'Thăng vào lớp Đợi: ' + (promote.length - graduates) + ' học sinh.\n' +
+        'Khối 12 ra trường (chuyển trạng thái ĐÃ NGHỈ HỌC): ' + graduates + ' học sinh.\n' +
+        'Bỏ qua học sinh lớp Đợi/đã nghỉ: ' + excludedWaiting + '.\n' +
+        'Bỏ qua học sinh còn nợ: ' + owe.length + ' (tự xử lý Xóa để chốt nợ).\n\n' +
+        'CHÚ Ý: XÓA VĨNH VIỄN điểm danh, phiếu thu, điểm kiểm tra và mức phí cá nhân của những HS được xử lý.\n' +
+        'Chỉ giữ lại hồ sơ học sinh. Mã HS và mật khẩu không đổi.\n' +
+        (reserves > 0 ? 'Các HS được chọn có tổng quỹ dư hiển thị khoảng ' + formatMoney(reserves) + ' đ; phiếu thu sẽ bị xóa, số dư không được bảo lưu.\n' : '') +
+        'Thầy đã sao lưu dữ liệu và xác nhận thực hiện?';
+      if (!confirm(message)) return;
+      mrvyPromotingYear = true;
+      var btn = document.querySelector('button[onclick="promoteSelectedOrAllStudents()"]');
+      if (btn) btn.disabled = true;
+      try {
+        var token = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
+        var response = await fetch('/api/rpc', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({action:'promoteWaitingStudents',args:[token,promote.map(function(s){return s.id;})]})
+        });
+        var packet = await response.json();
+        if (!response.ok || packet.error || !packet.result || !packet.result.success) {
+          throw new Error(packet.error || (packet.result && packet.result.message) || 'Không thăng lớp được');
+        }
+        var outcome = packet.result;
+        if (!outcome.data) {
+          showToast('Đã xử lý ' + outcome.processed + ' HS; đang tải lại dữ liệu mới.');
+          window.location.reload();
+          return;
+        }
+        appData = outcome.data;
+        renderAllViews();
+        var allSkipped = owe.length + excludedWaiting + (outcome.skipped || []).length;
+        showToast('Đã kết thúc năm học cho ' + outcome.processed + ' HS; bỏ qua ' + allSkipped + ' HS không đủ điều kiện.');
+        var serverSkips = (outcome.skipped || []).map(function(x) { return x.id + ': ' + x.reason; });
+        if (owe.length || serverSkips.length) {
+          alert('HỌC SINH KHÔNG ĐƯỢC THĂNG\n' +
+            owe.map(function(x) { return x.id + ' · ' + x.name + ' · Nợ ' + formatMoney(x.debt) + ' đ'; })
+              .concat(serverSkips).slice(0,35).join('\n') +
+            (owe.length + serverSkips.length > 35 ? '\n... và còn học sinh khác' : '') +
+            '\n\nCác hồ sơ này chưa bị xóa dữ liệu.');
+        }
+      } catch (e) {
+        showToast('Không hoàn tất thăng năm học: ' + e.message, true);
+      } finally {
+        mrvyPromotingYear = false;
+        if (btn) btn.disabled = false;
+      }
     }
 
     function restoreStudentModal(id) {
