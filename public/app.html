@@ -13880,6 +13880,7 @@ function mrvyOpenArchivedList(){
   <div id="mrvyArchivedStats" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
   <div id="mrvyArchivedRows"></div>
   <div id="mrvyArchivedPager" class="flex flex-wrap items-center justify-center gap-2"></div>
+  <p class="text-xs text-emerald-800 px-1">Bấm tên học sinh để sửa hồ sơ · Bấm số điện thoại để sao chép.</p>
   <p class="text-xs text-slate-600 px-1">Xóa vĩnh viễn chỉ xóa hồ sơ được chọn trong bảng <b>hoc_sinh_nghi</b>; ghi chú nợ của hồ sơ đó cũng mất. Nên xuất CSV trước khi dọn kho.</p>
  </div></section>`;
  document.body.appendChild(el);
@@ -13899,6 +13900,31 @@ function mrvyArchivedActionButtons(s){
   <button type="button" data-arc-id="${sid}" onclick="mrvyRestoreArchived(this.dataset.arcId)" class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-2.5 py-2 font-semibold text-xs">↩ Vào lớp lại</button>
   <button type="button" data-arc-id="${sid}" onclick="mrvyDeleteArchived(this.dataset.arcId)" class="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg px-2.5 py-2 font-semibold text-xs">🗑 Xóa vĩnh viễn</button>
  </div>`;
+}
+function mrvyArchivePhoneButton(value, label){
+ var phone=String(value||'').trim();
+ if(!phone)return '<span class="text-slate-400">—</span>';
+ var kind=String(label||'học sinh');
+ return '<button type="button" data-copy-phone="'+mrvyArchivedEscape(phone)+'" data-copy-who="'+mrvyArchivedEscape(kind)+'" onclick="mrvyArchiveCopyPhone(this)" title="Bấm để sao chép số điện thoại" aria-label="Sao chép SĐT '+mrvyArchivedEscape(kind)+' '+mrvyArchivedEscape(phone)+'" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"><span aria-hidden="true">▣</span><span>'+mrvyArchivedEscape(phone)+'</span></button>';
+}
+function mrvyArchiveCopyPhone(button){
+ var phone=String(button?.dataset?.copyPhone||'').trim();
+ if(!phone)return;
+ var who=String(button.dataset.copyWho||'').trim();
+ function done(){showToast('Đã sao chép SĐT '+who+': '+phone);}
+ function fallback(){
+  var input=document.createElement('textarea');
+  input.value=phone;input.setAttribute('readonly','');
+  input.style.cssText='position:fixed;top:-9999px;left:-9999px;opacity:0;';
+  document.body.appendChild(input);input.focus();input.select();
+  var copied=false;
+  try{copied=document.execCommand('copy');}catch(_e){}
+  input.remove();
+  if(copied)done();else showToast('Không thể sao chép số điện thoại. Hãy chọn số và sao chép thủ công.',true);
+ }
+ if(navigator.clipboard&&typeof navigator.clipboard.writeText==='function'){
+  navigator.clipboard.writeText(phone).then(done).catch(fallback);
+ }else fallback();
 }
 function mrvyRenderArchivedRows(){
  var all=(appData&&appData.archivedStudents)||[];
@@ -13949,15 +13975,15 @@ function mrvyRenderArchivedRows(){
   <td class="p-3 text-center"><input type="checkbox" class="w-4 h-4 accent-red-700" aria-label="Chọn hồ sơ ${mrvyArchivedEscape(s.id)} để xóa" data-id="${mrvyArchivedEscape(s.id)}" ${mrvyArchiveSelectedIds.has(String(s.id))?'checked':''} onchange="mrvyArchiveToggleSelection(this.dataset.id,this.checked)"></td>
   <td class="p-3 text-center text-slate-500">${start+i+1}</td>
   <td class="p-3 font-mono font-black text-slate-800">${mrvyArchivedEscape(s.id)}</td>
-  <td class="p-3"><div class="font-bold text-slate-900">${mrvyArchivedEscape(s.name)}</div><div class="text-xs text-slate-500">${mrvyArchivedEscape(s.school||'')}</div></td>
+  <td class="p-3"><button type="button" data-arc-id="${mrvyArchivedEscape(s.id)}" onclick="mrvyEditArchived(this.dataset.arcId)" title="Bấm để sửa thông tin học sinh" class="font-bold text-left text-slate-900 hover:text-emerald-700 hover:underline focus:outline-none focus:underline">${mrvyArchivedEscape(s.name)}</button><div class="text-xs text-slate-500">${mrvyArchivedEscape(s.school||'')}</div></td>
   <td class="p-3 font-medium text-emerald-900">${mrvyArchivedEscape(s.className||s.grade||'—')}</td>
-  <td class="p-3 text-xs">${mrvyArchivedEscape(s.phone||'—')}</td>
-  <td class="p-3 text-xs">${mrvyArchivedEscape([s.parentName,s.parentRelation].filter(Boolean).join(' – ')||'—')}<div class="text-slate-500">${mrvyArchivedEscape(s.parentPhone||'')}</div></td>
+  <td class="p-3 text-xs">${mrvyArchivePhoneButton(s.phone,'học sinh')}</td>
+  <td class="p-3 text-xs">${mrvyArchivedEscape([s.parentName,s.parentRelation].filter(Boolean).join(' – ')||'—')}<div class="mt-1">${mrvyArchivePhoneButton(s.parentPhone,'phụ huynh')}</div></td>
   <td class="p-3 min-w-[235px]">${debtHtml(s)}${noteHtml(s)}</td>
   <td class="p-3 text-xs whitespace-nowrap">${mrvyArchivedDate(s.archivedAt)}</td>
   <td class="p-3 min-w-[245px]">${mrvyArchivedActionButtons(s)}</td></tr>`).join('');
  host.innerHTML=filtered.length?`<div class="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="w-full min-w-[1190px] text-left text-sm"><thead class="bg-slate-100 text-slate-700 text-xs uppercase"><tr><th class="p-3">Chọn</th><th class="p-3">STT</th><th class="p-3">Mã HS</th><th class="p-3">Họ và tên</th><th class="p-3">Lớp cũ</th><th class="p-3">SĐT HS</th><th class="p-3">Phụ huynh</th><th class="p-3">Công nợ / Ghi chú</th><th class="p-3">Chuyển kho</th><th class="p-3">Thao tác</th></tr></thead><tbody>${cells}</tbody></table></div></div>
- <div class="md:hidden space-y-3">${list.map(s=>`<article class="bg-white border rounded-xl p-3 space-y-2"><div class="flex justify-between gap-2"><div class="flex gap-2 items-center"><input type="checkbox" class="w-4 h-4 accent-red-700" aria-label="Chọn hồ sơ ${mrvyArchivedEscape(s.id)}" data-id="${mrvyArchivedEscape(s.id)}" ${mrvyArchiveSelectedIds.has(String(s.id))?'checked':''} onchange="mrvyArchiveToggleSelection(this.dataset.id,this.checked)"><div class="font-black">${mrvyArchivedEscape(s.name)} <span class="font-mono text-slate-500">(${mrvyArchivedEscape(s.id)})</span></div></div><span class="text-xs text-emerald-800">${mrvyArchivedEscape(s.className||'')}</span></div><div class="text-xs text-slate-600">SĐT: ${mrvyArchivedEscape(s.phone||'—')} · Kho: ${mrvyArchivedDate(s.archivedAt)}</div><div>${debtHtml(s)}${noteHtml(s)}</div>${mrvyArchivedActionButtons(s)}</article>`).join('')}</div>`:'<div class="bg-white rounded-2xl p-8 text-center text-slate-500 border">Không có hồ sơ phù hợp.</div>';
+ <div class="md:hidden space-y-3">${list.map(s=>`<article class="bg-white border rounded-xl p-3 space-y-2"><div class="flex justify-between gap-2"><div class="flex gap-2 items-center"><input type="checkbox" class="w-4 h-4 accent-red-700" aria-label="Chọn hồ sơ ${mrvyArchivedEscape(s.id)}" data-id="${mrvyArchivedEscape(s.id)}" ${mrvyArchiveSelectedIds.has(String(s.id))?'checked':''} onchange="mrvyArchiveToggleSelection(this.dataset.id,this.checked)"><div><button type="button" data-arc-id="${mrvyArchivedEscape(s.id)}" onclick="mrvyEditArchived(this.dataset.arcId)" title="Bấm để sửa thông tin học sinh" class="font-black text-left hover:text-emerald-700 hover:underline focus:outline-none focus:underline">${mrvyArchivedEscape(s.name)}</button> <span class="font-mono text-slate-500">(${mrvyArchivedEscape(s.id)})</span></div></div><span class="text-xs text-emerald-800">${mrvyArchivedEscape(s.className||'')}</span></div><div class="text-xs text-slate-600 flex flex-wrap items-center gap-2"><span>SĐT HS:</span>${mrvyArchivePhoneButton(s.phone,'học sinh')}<span>· Kho: ${mrvyArchivedDate(s.archivedAt)}</span></div><div class="text-xs text-slate-600 flex flex-wrap items-center gap-2"><span>SĐT PH:</span>${mrvyArchivePhoneButton(s.parentPhone,'phụ huynh')}</div><div>${debtHtml(s)}${noteHtml(s)}</div>${mrvyArchivedActionButtons(s)}</article>`).join('')}</div>`:'<div class="bg-white rounded-2xl p-8 text-center text-slate-500 border">Không có hồ sơ phù hợp.</div>';
  pager.innerHTML=`<button type="button" class="rounded-xl border px-4 py-2 bg-white disabled:opacity-40" ${mrvyArchivePage===1?'disabled':''} onclick="mrvyArchivePage--;mrvyRenderArchivedRows()">‹ Trước</button><span class="text-sm font-semibold text-slate-700">Trang ${mrvyArchivePage}/${pages} · ${filtered.length} hồ sơ</span><button type="button" class="rounded-xl border px-4 py-2 bg-white disabled:opacity-40" ${mrvyArchivePage===pages?'disabled':''} onclick="mrvyArchivePage++;mrvyRenderArchivedRows()">Sau ›</button>`;
 }
 function mrvyExportArchiveCsv(){
@@ -14006,21 +14032,32 @@ function mrvyArchiveOpenBulkDelete(){
  ${debt.length?`<div class="border border-red-300 bg-red-50 p-3 rounded-xl text-sm text-red-800"><b>${debt.length} hồ sơ có ghi chú nợ (bao gồm ghi chú đã tất toán).</b><p>Thông tin nợ sẽ mất sau khi xóa, hãy xuất CSV để lưu trước.</p></div><label class="flex gap-2 text-red-800 text-sm font-semibold"><input id="mrvyBulkDebtAck" type="checkbox"> Tôi đã đối chiếu và chấp nhận xóa thông tin nợ của các hồ sơ được chọn.</label>`:''}
  <label class="block text-sm font-bold">Nhập chính xác <b class="text-red-700 font-mono">XOA ALL</b> để xác nhận
  <input id="mrvyArchiveBulkConfirmation" class="w-full mt-2 border-2 border-red-300 rounded-lg px-3 py-2 font-mono" autocomplete="off" placeholder="XOA ALL" /></label>
+ <p id="mrvyArchiveBulkDeleteError" role="alert" class="hidden rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800 whitespace-pre-wrap break-words"></p>
  <div class="flex flex-wrap justify-end gap-2"><button type="button" class="border rounded-xl px-4 py-2 font-semibold" onclick="document.getElementById('mrvyArchiveBulkDeleteModal').remove()">Hủy</button>
  <button id="mrvyArchiveBulkConfirmButton" type="button" class="bg-red-700 text-white font-bold rounded-xl px-4 py-2" onclick="mrvyArchiveConfirmBulkDelete()">Xóa ${selected.length} hồ sơ</button></div></section>`;
  document.body.appendChild(box);document.getElementById('mrvyArchiveBulkConfirmation').focus();
 }
+function mrvyArchiveDeleteError(message, elementId){
+ var el=document.getElementById(elementId);
+ if(el){
+  el.textContent=String(message||'Không thể thực hiện thao tác.');
+  el.classList.remove('hidden');
+  return;
+ }
+ if(typeof showToast==='function')showToast(String(message||'Không thể thực hiện thao tác.'),true);
+}
 function mrvyArchiveConfirmBulkDelete(){
  if(mrvyArchiveBulkBusy)return;
+ var oldError=document.getElementById('mrvyArchiveBulkDeleteError');if(oldError)oldError.classList.add('hidden');
  var selected=mrvyArchiveSelectedStudents();
  if(!selected.length)return showToast('Không còn hồ sơ được chọn.',true);
  var confirmation=document.getElementById('mrvyArchiveBulkConfirmation')?.value||'';
- if(confirmation.trim()!=='XOA ALL')return showToast('Phải nhập chính xác XOA ALL.',true);
+ if(confirmation.trim()!=='XOA ALL')return mrvyArchiveDeleteError('Phải nhập chính xác XOA ALL.','mrvyArchiveBulkDeleteError');
  var due=selected.filter(mrvyArchiveNeedsDebtAck);
  var acknowledged=!!document.getElementById('mrvyBulkDebtAck')?.checked;
- if(due.length&&!acknowledged)return showToast('Cần xác nhận xử lý nợ trước khi xóa.',true);
+ if(due.length&&!acknowledged)return mrvyArchiveDeleteError('Cần xác nhận xử lý nợ trước khi xóa.','mrvyArchiveBulkDeleteError');
  var token=sessionStorage.getItem('sessionToken')||localStorage.getItem('sessionToken');
- if(!token)return showToast('Phiên đăng nhập Admin không hợp lệ.',true);
+ if(!token)return mrvyArchiveDeleteError('Phiên đăng nhập Admin không hợp lệ.','mrvyArchiveBulkDeleteError');
  var snapshots=selected.map(s=>({id:String(s.id),name:String(s.name||''),note:String(s.note||''),archivedAt:String(s.archivedAt||''),acknowledged}));
  var btn=document.getElementById('mrvyArchiveBulkConfirmButton');
  mrvyArchiveBulkBusy=true;if(btn){btn.disabled=true;btn.textContent='Đang xác thực và xóa...';}
@@ -14028,7 +14065,7 @@ function mrvyArchiveConfirmBulkDelete(){
   mrvyArchiveBulkBusy=false;
   if(!d||d.success!==true||d.deletedCount!==snapshots.length||!Array.isArray(d.deletedIds)||d.deletedIds.length!==snapshots.length){
    if(btn){btn.disabled=false;btn.textContent='Xóa đã chọn';}
-   return showToast('Máy chủ không xác nhận được số hồ sơ đã xóa. Hãy tải lại dữ liệu trước khi tiếp tục.',true);
+   return mrvyArchiveDeleteError('Máy chủ không xác nhận được số hồ sơ đã xóa. Hãy tải lại dữ liệu trước khi tiếp tục.','mrvyArchiveBulkDeleteError');
   }
   var gone=new Set(d.deletedIds.map(String));
   appData.archivedStudents=(appData.archivedStudents||[]).filter(s=>!gone.has(String(s.id)));
@@ -14037,7 +14074,7 @@ function mrvyArchiveConfirmBulkDelete(){
   mrvyRenderArchivedRows();
   if(typeof renderAllViews==='function')renderAllViews();
   showToast('Đã xóa vĩnh viễn '+d.deletedCount+' hồ sơ đã chọn khỏi kho nghỉ.');
- }).withFailureHandler(function(e){mrvyArchiveBulkBusy=false;if(btn){btn.disabled=false;btn.textContent='Xóa đã chọn';}showToast('Không xóa hồ sơ: '+e.message,true);})
+ }).withFailureHandler(function(e){mrvyArchiveBulkBusy=false;if(btn){btn.disabled=false;btn.textContent='Xóa đã chọn';}mrvyArchiveDeleteError('Không xóa hồ sơ: '+e.message,'mrvyArchiveBulkDeleteError');})
   .deleteArchivedStudentsBulk(token,snapshots,confirmation.trim());
 }
 function mrvyDeleteArchived(id){
@@ -14050,29 +14087,31 @@ function mrvyDeleteArchived(id){
   <p class="text-sm text-slate-700">Thao tác này <b>chỉ xóa 1 dòng trong bảng hoc_sinh_nghi</b>, đồng thời mất toàn bộ thông tin và ghi chú của hồ sơ đó. Không có chức năng hoàn tác.</p>
   ${due.due?`<div class="bg-red-50 border border-red-300 text-red-800 p-3 rounded-xl text-sm"><b>⚠ ${mrvyArchivedEscape(due.label)}</b><p class="mt-1">Xóa hồ sơ đồng nghĩa với mất thông tin dùng để truy thu. Hãy xuất CSV và đối chiếu nợ trước khi xóa.</p></div><label class="flex items-start gap-2 text-sm text-red-800"><input id="mrvyArchiveDebtAck" type="checkbox" class="mt-1"> <span>Tôi xác nhận đã xử lý/lưu riêng khoản nợ và chấp nhận xóa hồ sơ này.</span></label>`:''}
   <label class="block text-sm font-semibold">Nhập <b class="text-red-700 font-mono">XOA ${mrvyArchivedEscape(s.id)}</b> để xác nhận <input id="mrvyArchiveDeleteCode" type="text" autocomplete="off" class="block w-full mt-2 border-2 border-red-200 rounded-xl p-3 font-mono" placeholder="XOA ${mrvyArchivedEscape(s.id)}"></label>
+  <p id="mrvyArchiveDeleteError" role="alert" class="hidden rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800 whitespace-pre-wrap break-words"></p>
   <div class="flex justify-end gap-2"><button class="rounded-xl border px-4 py-2 font-semibold" onclick="document.getElementById('mrvyArchiveDeleteModal').remove()">Hủy</button><button id="mrvyArchiveDeleteCommit" class="rounded-xl bg-red-700 hover:bg-red-800 text-white px-4 py-2 font-bold" data-id="${mrvyArchivedEscape(s.id)}" onclick="mrvyConfirmDeleteArchived(this.dataset.id)">Xóa vĩnh viễn</button></div></div>`;
  document.body.appendChild(m);document.getElementById('mrvyArchiveDeleteCode').focus();
 }
 function mrvyConfirmDeleteArchived(id){
  var s=(appData.archivedStudents||[]).find(x=>String(x.id)===String(id));if(!s)return;
+ var oldError=document.getElementById('mrvyArchiveDeleteError');if(oldError)oldError.classList.add('hidden');
  var expected='XOA '+s.id;
- if((document.getElementById('mrvyArchiveDeleteCode')?.value||'').trim()!==expected)return showToast('Chưa nhập đúng '+expected+'.',true);
+ if((document.getElementById('mrvyArchiveDeleteCode')?.value||'').trim()!==expected)return mrvyArchiveDeleteError('Chưa nhập đúng '+expected+'.','mrvyArchiveDeleteError');
  var due=mrvyArchivedDebtInfo(s);
  var acknowledged=!!document.getElementById('mrvyArchiveDebtAck')?.checked;
- if(due.due&&!acknowledged)return showToast('Cần xác nhận đã xử lý ghi chú nợ trước khi xóa.',true);
+ if(due.due&&!acknowledged)return mrvyArchiveDeleteError('Cần xác nhận đã xử lý ghi chú nợ trước khi xóa.','mrvyArchiveDeleteError');
  var token=sessionStorage.getItem('sessionToken')||localStorage.getItem('sessionToken');
- if(!token)return showToast('Phiên Admin không hợp lệ.',true);
+ if(!token)return mrvyArchiveDeleteError('Phiên Admin không hợp lệ.','mrvyArchiveDeleteError');
  var btn=document.getElementById('mrvyArchiveDeleteCommit');if(btn){btn.disabled=true;btn.textContent='Đang xóa...';}
  google.script.run.withSuccessHandler(function(d){
   if(d?.success!==true||String(d?.deletedStudentId||'')!==String(id)){
    if(btn){btn.disabled=false;btn.textContent='Xóa vĩnh viễn';}
-   showToast(d?.message||'Máy chủ chưa xác nhận thao tác xóa.',true);return;
+   mrvyArchiveDeleteError(d?.message||'Máy chủ chưa xác nhận thao tác xóa.','mrvyArchiveDeleteError');return;
   }
   appData.archivedStudents=(appData.archivedStudents||[]).filter(function(x){return String(x.id)!==String(id);});
   document.getElementById('mrvyArchiveDeleteModal')?.remove();
   mrvyRenderArchivedRows();if(typeof renderAllViews==='function')renderAllViews();
   showToast('Đã xóa vĩnh viễn hồ sơ mã '+id+' khỏi kho nghỉ.');
- }).withFailureHandler(function(e){if(btn){btn.disabled=false;btn.textContent='Xóa vĩnh viễn';}showToast('Không xóa được: '+e.message,true);})
+ }).withFailureHandler(function(e){if(btn){btn.disabled=false;btn.textContent='Xóa vĩnh viễn';}mrvyArchiveDeleteError('Không xóa được: '+e.message,'mrvyArchiveDeleteError');})
  .deleteArchivedStudent(token,id,expected,acknowledged,String(s.note||''),String(s.name||''));
 }
 function mrvyEditArchived(id){
