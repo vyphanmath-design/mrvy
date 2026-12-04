@@ -223,6 +223,7 @@ function mapArchiveStudent_(r) {
     parentRelation: String(r.quan_he_phu_huynh || '').trim(),
     note: String(r.ghi_chu || '').trim(), statusNghi: String(r.trang_thai || 'ĐÃ NGHỈ HỌC').trim(),
     startMonth: String(r.thang_bat_dau || '').trim(),
+    archivedAt: String(r.archived_at || '').trim(),
     nguoi_gioi_thieu: String(r.nguoi_gioi_thieu || '').trim()
   };
 }
@@ -1026,6 +1027,57 @@ export default async function handler(req, res) {
         await requireRole_(supabase,token,['ADMIN']);
         await restoreArchivedOne_(supabase,studentId,className);
         return res.json({result:await getInitialData(supabase,token)});
+      }
+
+      case 'deleteArchivedStudentsBulk': {
+        const [token, snapshots, confirmation] = args;
+        await requireRole_(supabase,token,['ADMIN']);
+        if (String(confirmation || '').trim() !== 'XOA ALL')
+          throw new Error('Phải nhập chính xác XOA ALL để xóa nhiều hồ sơ.');
+        if (!Array.isArray(snapshots) || snapshots.length<1 || snapshots.length>500)
+          throw new Error('Chỉ xóa 1–500 hồ sơ được chọn mỗi lần.');
+        const ids = snapshots.map(x=>String(x?.id||'').trim());
+        if (ids.some(x=>!/^[0-9]{3}$/.test(x)) || new Set(ids).size!==ids.length)
+          throw new Error('Danh sách có mã học sinh không hợp lệ hoặc trùng nhau.');
+        const rows = snapshots.map(x=>({
+          id:String(x.id), name:String(x.name||''),note:String(x.note||''),
+          archivedAt:String(x.archivedAt||''), acknowledged:x.acknowledged===true
+        }));
+        const {data,error} = await supabase.rpc('mrvy_delete_archived_bulk_atomic',{p_items:rows});
+        if(error)throw new Error('Không xóa hàng loạt được: '+error.message);
+        if(Number(data?.deleted)!==rows.length)throw new Error('Không xác nhận được kết quả xóa hàng loạt.');
+        return res.json({result:{success:true,deletedCount:rows.length,deletedIds:ids}});
+      }
+
+      case 'deleteArchivedStudent': {
+        const [token, rawStudentId, confirmation, acknowledgeDebt, expectedNote, expectedName] = args;
+        await requireRole_(supabase,token,['ADMIN']);
+        const studentId = formatStudentId(rawStudentId);
+        if (!/^\d{3}$/.test(studentId) || String(confirmation || '').trim() !== 'XOA ' + studentId)
+          throw new Error('Mã học sinh hoặc nội dung xác nhận xóa vĩnh viễn không hợp lệ.');
+        // Chỉ xóa trong kho nghỉ; không đụng hoc_sinh, hoc_phi, diem_danh hay điểm kiểm tra.
+        const {data:student,error:readError}=await supabase.from('hoc_sinh_nghi')
+          .select('ma_hs,ho_va_ten,ghi_chu').eq('ma_hs',studentId).maybeSingle();
+        if (readError) throw new Error('Không kiểm tra được hồ sơ kho nghỉ: '+readError.message);
+        if (!student) throw new Error('Hồ sơ không còn trong kho nghỉ, hãy tải lại trang.');
+        const serverNote=String(student.ghi_chu||'');
+        if (serverNote!==String(expectedNote||'') || String(student.ho_va_ten||'')!==String(expectedName||''))
+          throw new Error('Hồ sơ hoặc ghi chú nợ đã thay đổi, hãy tải lại trước khi quyết định xóa.');
+        const structured=parseFrozenDebt_(serverNote);
+        const hasDebt=structured ? structured.amount>0 : /nợ\s*(?:học phí|hp|tháng|tiền|:)/i.test(serverNote);
+        if (hasDebt && acknowledgeDebt!==true)
+          throw new Error('Hồ sơ còn ghi chú nợ; Admin cần xác nhận đã đối chiếu và chấp nhận mất thông tin nợ.');
+        const {data:active,error:activeError}=await supabase.from('hoc_sinh')
+          .select('ma_hs').eq('ma_hs',studentId).limit(1);
+        if (activeError) throw new Error('Không đối chiếu được danh sách đang học: '+activeError.message);
+        if (active && active.length) throw new Error('Mã HS còn tồn tại trong bảng đang học. Cần xử lý hồ sơ trùng hai bảng trước khi xóa vĩnh viễn.');
+        let deleteQuery=supabase.from('hoc_sinh_nghi').delete().eq('ma_hs',studentId)
+          .eq('ho_va_ten',student.ho_va_ten);
+        deleteQuery=student.ghi_chu===null ? deleteQuery.is('ghi_chu',null) : deleteQuery.eq('ghi_chu',student.ghi_chu);
+        const {data:deleted,error:deleteError}=await deleteQuery.select('ma_hs');
+        if (deleteError) throw new Error('Không xóa được hồ sơ kho nghỉ: '+deleteError.message);
+        if (!deleted || deleted.length!==1) throw new Error('Chưa xóa vì hồ sơ đã đổi hoặc không xác nhận được đúng một dòng.');
+        return res.json({result:{success:true,deletedStudentId:studentId}});
       }
 
       case 'updateArchivedStudent': {
