@@ -3441,6 +3441,18 @@ function getStudentDebtDetails(student, targetMonthStr) {
 
    
 
+    // Chỉ Admin: bấm tên trong báo cáo học phí để xem hồ sơ đầy đủ hiện có.
+    function mrvyTuitionStudentNameHtml(student) {
+      var name = String(student && student.name || '').replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') return name;
+      var id = formatStudentId(student && student.id);
+      if (!/^\d+$/.test(id)) return name;
+      return '<button type="button" onclick="event.stopPropagation(); openFullStudentProfileStaff(\'' + id + '\')" ' +
+        'class="font-bold text-left text-slate-800 hover:text-emerald-700 hover:underline focus-visible:underline cursor-pointer" ' +
+        'title="Bấm để xem hồ sơ chi tiết">' + name + '</button>';
+    }
+
     function renderTuitionAll() {
       var filterGrade = document.getElementById('feeGradeFilter') ? document.getElementById('feeGradeFilter').value : 'NONE';
       var search = document.getElementById('feeSearch') ? document.getElementById('feeSearch').value.toLowerCase().trim() : '';
@@ -3633,7 +3645,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
                 '<div class="flex items-center gap-3">' +
                   '<span class="w-6 h-6 rounded-full bg-red-100 text-red-700 font-bold flex items-center justify-center text-[11px]">' + (idx + 1) + '</span>' +
                   '<div>' +
-                    '<div class="font-bold text-slate-800 text-sm">' + item.student.name + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span></div>' +
+                    '<div class="font-bold text-slate-800 text-sm">' + mrvyTuitionStudentNameHtml(item.student) + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span></div>' +
                     '<div class="text-[11px] text-red-600 font-bold mt-0.5">Tổng nợ dồn: ' + formatMoney(item.amount) + ' đ (' + (detailMonthsText || 'Nợ dồn các tháng trước') + ')</div>' +
                   '</div>' +
                 '</div>' +
@@ -3650,7 +3662,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
                 '<div class="flex items-center gap-3">' +
                   '<span class="w-6 h-6 rounded-full bg-purple-200 text-purple-800 font-bold flex items-center justify-center text-[11px]">' + (idx + 1) + '</span>' +
                   '<div>' +
-                    '<div class="font-bold text-slate-800 text-sm">' + item.student.name + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span> ' +
+                    '<div class="font-bold text-slate-800 text-sm">' + mrvyTuitionStudentNameHtml(item.student) + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span> ' +
                     '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300">Quỹ dư hiện có: ' + formatMoney(item.surplusAmount) + ' đ</span></div>' +
                     '<div class="text-[11px] text-purple-700 font-medium mt-0.5">Bấm nút bên cạnh để trích ' + formatMoney(item.deductAmount) + ' đ từ quỹ dư nộp cho ' + selectedMonthStr + '</div>' +
                   '</div>' +
@@ -3663,7 +3675,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
                 '<div class="flex items-center gap-3">' +
                   '<span class="w-6 h-6 rounded-full bg-emerald-200 text-emerald-800 font-bold flex items-center justify-center text-[11px]">' + (idx + 1) + '</span>' +
                   '<div>' +
-                    '<div class="font-bold text-slate-800 text-sm">' + item.student.name + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span></div>' +
+                    '<div class="font-bold text-slate-800 text-sm">' + mrvyTuitionStudentNameHtml(item.student) + ' <span class="text-[11px] font-mono font-bold text-slate-400">(' + classCodeInfo + ')</span></div>' +
                     '<div class="text-[11px] text-emerald-700 font-medium mt-0.5">Học sinh đã đóng đủ tiền tháng này. Quỹ dư <b class="font-bold">' + formatMoney(item.surplusAmount) + ' đ</b> đang được bảo lưu.</div>' +
                   '</div>' +
                 '</div>' +
@@ -6422,6 +6434,10 @@ var editAttContext = { studentId: null, dateStr: null };
           return checkMatchStudent(s.id, t.studentId);
         });
         var detailLine = detailStudent ? mrvyFinanceReceiptBreakdown(detailStudent, t, item.originalIndex) : '';
+        if (detailStudent) {
+          displayFullName = mrvyTuitionStudentNameHtml(detailStudent) +
+            (dynamicClass ? ' (' + dynamicClass + ')' : '');
+        }
 
         var methodStyle = 'bg-slate-100 text-slate-700';
         if (t.method === 'Quỹ còn dư') methodStyle = 'bg-purple-100 text-purple-808 border border-purple-300 font-bold';
@@ -11074,37 +11090,43 @@ function applyGuestStudentLock() {
       openFullStudentProfileStaff(studentId);
     };
 
-// Liên kết từ chữ "Chưa đóng" sang phần Phiếu thu của học sinh đó ở Tab Học phí
+    // Admin: từ tháng "Chưa đóng" mở phiếu thu, điền các tháng còn nợ đến đúng tháng được bấm.
+    // Chỉ gọi các hàm điền biểu mẫu sẵn có; không tạo phiếu thu hoặc thay đổi dữ liệu.
     function jumpToStudentTuitionReceipt(studentId, monthLabel) {
-      closeStaffFullProfileModal();
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') return;
       var cleanId = formatStudentId(studentId);
       var stu = (getActiveStudents() || []).find(function(s) {
         return formatStudentId(s.id) === cleanId;
       });
+      if (!stu) return showToast('Không tìm thấy học sinh để lập phiếu thu.', true);
 
+      var debtInfo = getStudentDebtDetails(stu, monthLabel);
+      var dueMonths = (debtInfo.debtMonths || []).filter(function(item) {
+        return Number(item.debtAmount) > 0 && compareMonths(item.month, monthLabel) <= 0;
+      });
+      if (!dueMonths.length) {
+        var currentDue = Math.max(0,
+          getStudentExpectedRateByMonth(stu, monthLabel) -
+          getStudentPaidTotalByMonth(stu.id, stu.name, monthLabel));
+        if (currentDue > 0) dueMonths.push({month: monthLabel, debtAmount: currentDue});
+      }
+      if (!dueMonths.length) return showToast('Không còn khoản phải thu đến ' + monthLabel + '.', true);
+
+      closeStaffFullProfileModal();
       switchTab('tab-hocphi');
-
       setTimeout(function() {
-        // Chọn tháng trên bộ lọc học phí nếu có
-        var monthSel = document.getElementById('tuitionMonthFilter') || document.getElementById('feeMonth');
-        if (monthSel && monthLabel) {
-          monthSel.value = monthLabel;
-          monthSel.dispatchEvent(new Event('change'));
-        }
-
-        // Điền mã/tên học sinh vào ô tìm kiếm ở Tab Học phí hoặc mở trực tiếp form thu học phí có sẵn
-        if (typeof openQuickCollectModal === 'function') {
-          openQuickCollectModal(studentId, monthLabel);
-        } else if (typeof selectStudentForTuition === 'function') {
-          selectStudentForTuition(studentId);
+        if (dueMonths.length === 1) {
+          quickFillTuition(stu.id, Number(dueMonths[0].debtAmount), dueMonths[0].month, false);
         } else {
-          var searchFeeInp = document.getElementById('searchTuition') || document.getElementById('tuitionSearch') || document.getElementById('feeStudentSearch');
-          if (searchFeeInp && stu) {
-            searchFeeInp.value = stu.name;
-            searchFeeInp.dispatchEvent(new Event('input'));
-            searchFeeInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
+          var monthsText = dueMonths.map(function(item) { return item.month; }).join(', ');
+          var breakdown = dueMonths.map(function(item) {
+            return item.month + ': ' + formatMoney(item.debtAmount) + ' đ';
+          }).join(' | ');
+          var amount = dueMonths.reduce(function(total, item) { return total + Number(item.debtAmount); }, 0);
+          quickFillCombinedDebt(stu.id, amount, monthsText, breakdown);
         }
+        var noteEl = document.getElementById('feeNote');
+        if (noteEl) noteEl.value = '';
       }, 80);
     }
 
