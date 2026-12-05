@@ -1577,11 +1577,44 @@ export default async function handler(req, res) {
         return res.json({result: {success: true, prizes}});
       }
 
+      case 'unlinkReferralStudent': {
+        const [token, rawReferredId, rawExpectedReferrer] = args;
+        await requireRole_(supabase, token, ['ADMIN']);
+        const referredId = formatStudentId(rawReferredId);
+        const expectedReferrer = formatStudentId(rawExpectedReferrer);
+        if (!/^\d{3}$/.test(referredId) || !/^\d{3}$/.test(expectedReferrer))
+          throw new Error('Không đủ mã học sinh để gỡ liên kết giới thiệu');
+        const { data, error } = await supabase.from('hoc_sinh')
+          .update({ nguoi_gioi_thieu: '' })
+          .eq('ma_hs', referredId).eq('nguoi_gioi_thieu', expectedReferrer)
+          .select('ma_hs');
+        if (error) throw new Error('Không gỡ được mã giới thiệu: ' + error.message);
+        if (!data || data.length !== 1)
+          throw new Error('Liên kết đã thay đổi hoặc học sinh không còn ở danh sách đang học. Tải lại và thử lại.');
+        return res.json({ result: { success: true, unlinkedStudentId: referredId } });
+      }
+
       case 'deleteExpense': {
         const [token, expenseId] = args;
         await requireRole_(supabase, token, ['ADMIN']);
         if (expenseId === undefined || expenseId === null || String(expenseId).startsWith('CUST_')) {
           throw new Error('ID khoản chi không hợp lệ');
+        }
+        const { data: expense, error: readError } = await supabase.from('chi_phi')
+          .select('id,loai_chi,ma_hs_duoc_gioi_thieu').eq('id', expenseId).maybeSingle();
+        if (readError || !expense) throw new Error('Không đọc được khoản chi cần xóa: ' + (readError?.message || expenseId));
+        const referredId = String(expense.ma_hs_duoc_gioi_thieu || '').trim();
+        const isReferral = /^\d{3}$/.test(referredId) &&
+          (expense.loai_chi === 'GIOI_THIEU' || !expense.loai_chi);
+        if (isReferral) {
+          // Một giao dịch PostgreSQL: xóa đúng dòng chi + gỡ mã giới thiệu liên quan.
+          // Nếu SQL chưa cài, không xóa riêng lẻ để tránh tự sinh lại dòng đã xóa.
+          const { data, error } = await supabase.rpc('mrvy_delete_referral_expense_atomic', {
+            p_expense_id: Number(expenseId)
+          });
+          if (error || !data || data.success !== true)
+            throw new Error('Không thể xóa đồng bộ khoản thưởng: ' + (error?.message || 'SQL chưa xác nhận'));
+          return res.json({ result: { success: true, unlinkedStudentId: data.unlinkedStudentId || null } });
         }
         const { data, error } = await supabase.from('chi_phi').delete().eq('id', expenseId).select('id');
         if (error) throw new Error('Không thể xóa khoản chi: ' + error.message);
