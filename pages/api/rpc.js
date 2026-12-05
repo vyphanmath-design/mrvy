@@ -296,6 +296,38 @@ function parseFrozenDebt_(note) {
   return {match:match[0], amount:Number(String(match[1]).replace(/\D/g,''))||0,
     detail:String(match[2]||'').trim()};
 }
+function removeArchivedDebtNote_(originalNote) {
+  const note = String(originalNote || '');
+  const plainDebtStart = /^\s*nợ\s*(?:học\s*phí|hp|tháng|tiền|:)\s*/i;
+  const debtMonthPart = /^\s*tháng\s+\d{1,2}\s*\/\s*\d{4}\s*[:：]/i;
+  const kept = [];
+  let removed = false;
+  let continuingDebt = false;
+  for (const rawLine of note.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.replace(/\[NỢ HP:\s*[^\]]*\]/gi, () => {
+      removed = true;
+      return '';
+    }).trim();
+    if (plainDebtStart.test(line)) {
+      removed = true;
+      continuingDebt = true;
+      // Các tháng nợ có thể viết chung một dòng; giữ nguyên ghi chú không liên quan.
+      const parts = line.split(/\s*(?:[|;])\s*/);
+      parts.slice(1).forEach(part => {
+        if (part && !plainDebtStart.test(part) && !debtMonthPart.test(part)) kept.push(part);
+      });
+      continue;
+    }
+    if (continuingDebt && debtMonthPart.test(line)) {
+      removed = true;
+      continue;
+    }
+    if (line) kept.push(line);
+    continuingDebt = false;
+  }
+  if (!removed) throw new Error('Hồ sơ không có ghi chú nợ cần xóa.');
+  return kept.join('\n');
+}
 async function recordLeavePayment_(supabase, table, studentId, amount, user, paymentNote) {
   const targetId=formatStudentId(studentId);
   const money=Number(amount);
@@ -1057,21 +1089,17 @@ export default async function handler(req, res) {
           throw new Error('Mã học sinh hoặc nội dung xác nhận xóa vĩnh viễn không hợp lệ.');
         // Chỉ xóa trong kho nghỉ; không đụng hoc_sinh, hoc_phi, diem_danh hay điểm kiểm tra.
         const {data:student,error:readError}=await supabase.from('hoc_sinh_nghi')
-          .select('ma_hs,ho_va_ten,ghi_chu').eq('ma_hs',studentId).maybeSingle();
+          .select('id,ma_hs,ho_va_ten,ghi_chu').eq('ma_hs',studentId).maybeSingle();
         if (readError) throw new Error('Không kiểm tra được hồ sơ kho nghỉ: '+readError.message);
         if (!student) throw new Error('Hồ sơ không còn trong kho nghỉ, hãy tải lại trang.');
         const serverNote=String(student.ghi_chu||'');
-        if (serverNote!==String(expectedNote||'') || String(student.ho_va_ten||'')!==String(expectedName||''))
+        if (serverNote.trim()!==String(expectedNote||'').trim() || String(student.ho_va_ten||'').trim()!==String(expectedName||'').trim())
           throw new Error('Hồ sơ hoặc ghi chú nợ đã thay đổi, hãy tải lại trước khi quyết định xóa.');
         const structured=parseFrozenDebt_(serverNote);
         const hasDebt=structured ? structured.amount>0 : /nợ\s*(?:học phí|hp|tháng|tiền|:)/i.test(serverNote);
         if (hasDebt && acknowledgeDebt!==true)
           throw new Error('Hồ sơ còn ghi chú nợ; Admin cần xác nhận đã đối chiếu và chấp nhận mất thông tin nợ.');
-        const {data:active,error:activeError}=await supabase.from('hoc_sinh')
-          .select('ma_hs').eq('ma_hs',studentId).limit(1);
-        if (activeError) throw new Error('Không đối chiếu được danh sách đang học: '+activeError.message);
-        if (active && active.length) throw new Error('Mã HS còn tồn tại trong bảng đang học. Cần xử lý hồ sơ trùng hai bảng trước khi xóa vĩnh viễn.');
-        let deleteQuery=supabase.from('hoc_sinh_nghi').delete().eq('ma_hs',studentId)
+        let deleteQuery=supabase.from('hoc_sinh_nghi').delete().eq('id',student.id).eq('ma_hs',studentId)
           .eq('ho_va_ten',student.ho_va_ten);
         deleteQuery=student.ghi_chu===null ? deleteQuery.is('ghi_chu',null) : deleteQuery.eq('ghi_chu',student.ghi_chu);
         const {data:deleted,error:deleteError}=await deleteQuery.select('ma_hs');
@@ -1117,14 +1145,16 @@ export default async function handler(req, res) {
         if (table === 'hoc_sinh' && !/NGHỈ|NGHI/.test(String(stu.trang_thai || '').toUpperCase()))
           throw new Error('Chỉ được xóa ghi chú nợ cho học sinh đã nghỉ');
         const originalNote = String(stu.ghi_chu || '');
-        const debt = parseFrozenDebt_(originalNote);
-        if (!debt) throw new Error('Hồ sơ không có ghi chú nợ đã chốt để xóa');
-        // Yêu cầu: chỉ còn dòng ngày nghỉ sau khi xóa ghi chú nợ.
-        // Không tự tạo ngày mới vì có thể là hồ sơ nghỉ từ lâu.
-        const dateMatch = originalNote.match(/Nghỉ từ ngày\s+\d{2}\/\d{2}\/\d{4}/i);
-        const keepLeaveDate = dateMatch ? dateMatch[0].trim() : '';
+        const keepNote = table === 'hoc_sinh_nghi'
+          ? removeArchivedDebtNote_(originalNote)
+          : (() => {
+              const debt = parseFrozenDebt_(originalNote);
+              if (!debt) throw new Error('Hồ sơ không có ghi chú nợ đã chốt để xóa');
+              const dateMatch = originalNote.match(/Nghỉ từ ngày\s+\d{2}\/\d{2}\/\d{4}/i);
+              return dateMatch ? dateMatch[0].trim() : '';
+            })();
         const { data: rows, error: writeErr } = await supabase.from(table)
-          .update({ ghi_chu: keepLeaveDate })
+          .update({ ghi_chu: keepNote })
           .eq('ma_hs', targetId).eq('ghi_chu', originalNote).select('ma_hs');
         if (writeErr) throw new Error('Không thể xóa ghi chú nợ: ' + writeErr.message);
         if (!rows || rows.length !== 1) throw new Error('Ghi chú vừa thay đổi ở phiên khác. Hãy tải lại rồi thử lại.');
