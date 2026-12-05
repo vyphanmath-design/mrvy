@@ -13844,6 +13844,10 @@ function mrvyArchivedDebtInfo(s){
  if(/nợ\s*(?:học phí|hp|tháng|tiền|:)/i.test(note))return {due:true,amount:null,label:'Có ghi chú nợ – cần đối chiếu'};
  return {due:false,amount:0,label:'Không ghi nhận nợ'};
 }
+function mrvyArchiveHasDebtNote(s){
+ var note=String(s?.note||'');
+ return /\[NỢ HP:/i.test(note) || /(?:^|\n)\s*nợ\s*(?:học\s*phí|hp|tháng|tiền|:)/i.test(note);
+}
 function mrvyArchivedDate(v){
  if(!v)return '—';
  var d=new Date(v);
@@ -13896,7 +13900,6 @@ function mrvyOpenArchivedList(){
 function mrvyArchivedActionButtons(s){
  var sid=mrvyArchivedEscape(s.id);
  return `<div class="flex flex-wrap gap-1.5 items-center">
-  <button type="button" data-arc-id="${sid}" onclick="mrvyEditArchived(this.dataset.arcId)" class="bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg px-2.5 py-2 font-semibold text-xs">✎ Sửa / Thu nợ</button>
   <button type="button" data-arc-id="${sid}" onclick="mrvyRestoreArchived(this.dataset.arcId)" class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-2.5 py-2 font-semibold text-xs">↩ Vào lớp lại</button>
   <button type="button" data-arc-id="${sid}" onclick="mrvyDeleteArchived(this.dataset.arcId)" class="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg px-2.5 py-2 font-semibold text-xs">🗑 Xóa vĩnh viễn</button>
  </div>`;
@@ -14121,8 +14124,8 @@ function mrvyEditArchived(id){
  var fields=[['Tên','name'],['Khối','grade'],['Lớp','className'],['Trường','school'],['SĐT học sinh','phone'],['SĐT phụ huynh','parentPhone'],['Mã người giới thiệu','nguoi_gioi_thieu'],['Tên phụ huynh','parentName'],['Quan hệ (Ba/Mẹ)','parentRelation']];
  box.innerHTML='<div class="bg-white max-w-2xl mx-auto p-5 rounded-2xl space-y-3"><h3 class="font-black text-lg">Sửa hồ sơ đã nghỉ · '+mrvyArchivedEscape(id)+'</h3>'+
   '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">'+fields.map(([label,key])=>'<label class="text-xs font-semibold">'+label+'<input data-arc-field="'+key+'" class="border p-2 rounded-lg w-full mt-1" value="'+mrvyArchivedEscape(s[key])+'"></label>').join('')+'</div>'+
-  '<p class="text-xs '+(/\[NỢ HP:/i.test(String(s.note||''))?'text-red-700':'text-slate-600')+' whitespace-pre-line">Ghi chú hiện tại (chỉ đọc): '+mrvyArchivedEscape(s.note)+'</p>'+
-  (/\[NỢ HP:/i.test(String(s.note||'')) ? '<div class="border-t pt-3"><button type="button" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-bold text-xs" onclick="mrvyClearLeaveDebt(\''+mrvyArchivedEscape(id)+'\', \'archived\')">Xóa ghi chú nợ</button></div>' : '')+
+  '<p class="text-xs '+(mrvyArchiveHasDebtNote(s)?'text-red-700':'text-slate-600')+' whitespace-pre-line">Ghi chú hiện tại (chỉ đọc): '+mrvyArchivedEscape(s.note)+'</p>'+
+  (mrvyArchiveHasDebtNote(s) ? '<div class="border-t pt-3"><button type="button" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-bold text-xs" onclick="mrvyClearLeaveDebt(\''+mrvyArchivedEscape(id)+'\', \'archived\')">Xóa ghi chú nợ</button></div>' : '')+
   (mrvyArchivedDebtInfo(s).due && mrvyArchivedDebtInfo(s).amount>0 ? '<section class="border border-amber-200 bg-amber-50 rounded-xl p-3 space-y-2"><h4 class="font-bold text-amber-900">Ghi nhận thu nợ đã chốt</h4><div class="text-sm text-amber-800">'+mrvyArchivedEscape(mrvyArchivedDebtInfo(s).label)+'</div><div class="flex flex-wrap gap-2"><input type="number" min="1" step="1" id="mrvyArchivePay" class="border rounded-lg px-3 py-2 flex-1 min-w-[120px]" placeholder="Số tiền thu (đ)"><input type="text" id="mrvyArchivePayNote" class="border rounded-lg px-3 py-2 flex-1 min-w-[130px]" placeholder="Ghi chú thu nợ (tùy chọn)"></div><button id="mrvyArcPayBtn" type="button" class="rounded-lg bg-amber-600 text-white font-bold px-3 py-2" data-id="'+mrvyArchivedEscape(id)+'" onclick="mrvyPayArchived(this.dataset.id)">Xác nhận thu nợ</button></section>' : '')+
   '<div class="flex flex-wrap justify-end gap-2"><button class="border px-4 py-2 rounded-lg" onclick="document.getElementById(\'mrvyArchivedEditor\').remove()">Đóng</button>'+ 
   '<button id="mrvyArcSaveBtn" class="bg-emerald-600 text-white px-4 py-2 rounded-lg" onclick="mrvySaveArchived(\''+mrvyArchivedEscape(id)+'\')">Lưu thông tin</button>'+ 
