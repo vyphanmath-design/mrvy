@@ -14474,16 +14474,44 @@ window.addEventListener('keydown', function(evt) {
     });
     return parts.sort(function(a,b){return a.y-b.y;}).map(function(l){return l.words.sort(function(a,b){return a.bbox.x0-b.bbox.x0;}).map(function(w){return w.text;}).join(' ').trim();}).filter(Boolean);
   }
+  // Mỗi ô TKB có thể là: mã lớp; mã lớp + phân môn; hoặc hoạt động chung
+  // không có mã lớp (ví dụ Chào cờ). Không suy đoán mã lớp từ ký tự OCR bị lỗi.
   function normalizeClass(text){
-    var lines=String(text||'').normalize('NFC').replace(/[|]/g,' ').split(/\n+/).map(function(s){return s.trim();}).filter(Boolean);
-    var one=lines.join(' ').replace(/\s+/g,' ').trim();
-    var match=one.match(/(?:^|\s)(\d{1,2})\s*([a-zA-Z])\s*(\d{1,2})(?=\s|$|[\s.,:;–-])/);
+    var one=String(text||'').normalize('NFC').replace(/[|]/g,' ').replace(/\r/g,' ')
+      .replace(/\s+/g,' ').trim();
+    var plain=one.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase()
+      .replace(/[^a-z0-9\s-]/g,' ').replace(/\s+/g,' ').trim();
+    var match=one.match(/(?:^|[\s(:;,-])(\d{1,2})\s*([a-zA-Z])\s*(\d{1,2})(?=\s|$|[\s.,:;–-])/);
     var cls=match?(match[1]+match[2].toLowerCase()+match[3]):'';
-    var note=/(?:trải\s*nghiệm|trai\s*nghiem|hđtn|hdtn|(?:^|\s)tn(?:\s|$))/i.test(one)?'tn':'';
-    var ambiguous=!cls && one.length>0;
-    if(cls && !/^(?:[6-9]|1[012])[a-z]\d{1,2}$/i.test(cls)) ambiguous=true;
-    // Ghi chú khác ngoài trải nghiệm KHÔNG tự suy đoán thành phân môn.
-    return {text:cls?(cls+(note?'\ntn':'')):'', uncertain:ambiguous, raw:one};
+    var validClass=!!cls && /^(?:[6-9]|1[012])[a-z]\d{1,2}$/i.test(cls);
+    var flagCc=/(?:^|\s)(?:chao\s+co|cc)(?=\s|$)/.test(plain);
+    var flagSh=/(?:^|\s)(?:sinh\s+ho(?:at|a)?|sh)(?=\s|$)/.test(plain);
+    var flagTn=/(?:^|\s)(?:trai\s+nghiem|hoat\s+dong|hdtn|h[dđ]tn|huong\s+nghiep|tn|hn)(?=\s|$)/.test(plain);
+    var note=flagCc?'chào cờ':flagSh?'sh':flagTn?'tn':'';
+    var possibleIncompleteSubject=/(?:^|\s)(?:hoat\s+d|trai\s+ngh|sinh\s+h|chao\s+c)(?=\s|$)/.test(plain);
+    var answer='';
+    if(validClass){answer=cls+(note?'\n'+note:'');}
+    else if(!cls && flagCc){answer='Chào cờ';}
+    else if(!cls && flagSh){answer='Sinh hoạt';}
+    return {text:answer, uncertain:!!one && (!answer || (!!possibleIncompleteSubject && !note) || (!!cls && !validClass)), raw:one};
+  }
+  // Hai lượt OCR có thể khác nhau. Nếu một lượt đọc được phân môn thì không
+  // được lấy kết quả chỉ có mã lớp ở lượt khác để ghi đè mất SH/TN/Chào cờ.
+  function combineRecognitions(first, second, confidence){
+    if(!second.text)return {text:first.text, uncertain:first.uncertain || (!!first.hasInk && !first.text), raw:first.raw};
+    if(!first.text)return {text:second.text, uncertain:second.uncertain || confidence<55, raw:second.raw};
+    var a=String(first.text).split('\n'),b=String(second.text).split('\n');
+    // Lượt hai chỉ đọc chữ "Sinh hoạt" nhưng lượt một đã đọc được mã lớp.
+    if(/^(?:[6-9]|1[012])[a-z]\d{1,2}$/i.test(a[0]) && b[0]==='Sinh hoạt'){
+      return {text:a[0]+'\nsh', uncertain:second.uncertain || confidence<55, raw:second.raw};
+    }
+    if(a[0].toLowerCase()===b[0].toLowerCase()){ 
+      var conflict=!!(a[1]&&b[1]&&a[1]!==b[1]);
+      var pick=b[1]&&!a[1]?second.text:a[1]&&!b[1]?first.text:second.text;
+      return {text:pick, uncertain:conflict || second.uncertain || confidence<55, raw:second.raw};
+    }
+    // Khác lớp hoặc hoạt động: ưu tiên bản đọc theo từng ô, yêu cầu đối chiếu.
+    return {text:second.text, uncertain:true, raw:second.raw};
   }
   function detectGrid(canvas, wordData) {
     var w=canvas.width,h=canvas.height,p=projections(canvas);
@@ -14595,8 +14623,18 @@ window.addEventListener('keydown', function(evt) {
     return output;
   }
   // Avoid treating a non-empty image cell as blank when page-level OCR skips tiny fonts.
-  async function recognizeCell(worker, canvas, bounds, row, column) {
+  async function recognizeCell(worker, canvas, bounds, row, column, enhanced) {
     var sample=enlargedCell(canvas,bounds[column],bounds[column+1],row.a,row.b);
+    if(enhanced){
+      var context=sample.getContext('2d',{willReadFrequently:true});
+      var image=context.getImageData(0,0,sample.width,sample.height),p=image.data;
+      for(var k=0;k<p.length;k+=4){
+        var grey=Math.round(p[k]*.299+p[k+1]*.587+p[k+2]*.114);
+        var bw=grey<202?0:255;
+        p[k]=p[k+1]=p[k+2]=bw;
+      }
+      context.putImageData(image,0,0);
+    }
     var res=await worker.recognize(sample);
     var text=String(res && res.data && res.data.text || '').replace(/\r/g,'').trim();
     var confidence=Number(res && res.data && res.data.confidence || 0);
@@ -14657,7 +14695,7 @@ window.addEventListener('keydown', function(evt) {
         var ws=pickText(words,bounds[c],bounds[c+1],row.a,row.b);
         var raw=linesFromWords(ws).join('\n');var obj=normalizeClass(raw);
         obj.hasInk=hasText;obj.uncertain=obj.uncertain || ws.some(function(w){return w.confidence != null && w.confidence<65;});
-        if(hasText)tasks.push({r:r,c:c,index:state.cells.length});
+        if(hasText || ws.length)tasks.push({r:r,c:c,index:state.cells.length});
         state.cells.push(obj);
       }
       status('Đang đọc lại '+tasks.length+' ô có chữ bằng OCR phóng to…');
@@ -14670,18 +14708,27 @@ window.addEventListener('keydown', function(evt) {
         var re=await recognizeCell(state.worker,state.canvas,state.grid.xs,state.grid.rows[task.r],task.c);
         if(job!==state.job)return;
         var parsed=normalizeClass(re.text);
-        if(parsed.text){
-          // Prefer per-cell text when recognized, especially if global OCR missed it.
-          if(!cell.text || parsed.text!==cell.text)cell.text=parsed.text;
-          cell.raw=re.text;
-          cell.uncertain=parsed.uncertain || re.confidence<55;
-        } else if(!cell.text){
-          // Nonblank with no recognized class cannot silently become an empty cell.
-          cell.raw=re.text || '[Chữ nhỏ chưa đọc được]';
-          cell.uncertain=true;
-        } else {
-          cell.uncertain=true;
+        var merged=combineRecognitions(cell,parsed,re.confidence);
+        cell.text=merged.text;
+        cell.raw=merged.raw || cell.raw || '[Chữ nhỏ chưa đọc được]';
+        cell.uncertain=merged.uncertain;
+        // Ô có mực nhưng cả hai lượt chưa đọc được / thiếu mã lớp:
+        // quét lại ảnh nhị phân với chế độ nhận diện chữ rời (PSM 11).
+        if((!cell.text || (cell.uncertain && !String(cell.text).includes('\n'))) && job===state.job){
+          await state.worker.setParameters({tessedit_pageseg_mode:'11'});
+          try {
+            var extra=await recognizeCell(state.worker,state.canvas,state.grid.xs,state.grid.rows[task.r],task.c,true);
+            if(job!==state.job)return;
+            var alternative=normalizeClass(extra.text);
+            var fixed=combineRecognitions(cell,alternative,extra.confidence);
+            cell.text=fixed.text;
+            cell.raw=fixed.raw || cell.raw;
+            cell.uncertain=fixed.uncertain;
+          } finally {
+            await state.worker.setParameters({tessedit_pageseg_mode:'6'});
+          }
         }
+        if(cell.hasInk&&!cell.text)cell.uncertain=true;
         progress(85+Math.round(14*(ti+1)/Math.max(1,tasks.length)));
       }
       var detected=state.cells.filter(function(x){return x.text;}).length;
@@ -14691,7 +14738,7 @@ window.addEventListener('keydown', function(evt) {
       showExcludedAfternoonNotice();
       var issues=[];
       if(state.grid.missingRightEdge)issues.push('Không có viền ngoài phía phải: kiểm tra kỹ cột Thứ 6 trước khi áp dụng.');
-      if(state.grid.afternoonCount<4)issues.push('Ảnh chỉ có '+state.grid.afternoonCount+' tiết chiều; các tiết chiều không xuất hiện sẽ GIỮ NGUYÊN.');
+      if(state.grid.afternoonCount<4)issues.push('Ảnh chỉ có '+state.grid.afternoonCount+' tiết chiều; khi áp dụng các tiết chiều không xuất hiện sẽ được LÀM TRỐNG.');
       if(ambiguous)issues.push('Có '+ambiguous+' ô OCR chưa chắc chắn. Thầy kiểm tra và sửa ô vàng trước khi áp dụng.');
       warn(issues.join(' '));
       progress(100);status('Đã quét '+state.grid.rows.length+' hàng ('+state.grid.afternoonCount+' tiết chiều). Kiểm tra kỹ mọi ô trước khi áp dụng.');
@@ -14715,7 +14762,7 @@ window.addEventListener('keydown', function(evt) {
       edits.forEach(function(el){
         var r=Number(el.dataset.ocrR),c=Number(el.dataset.ocrC),val=el.value.replace(/\r/g,'').trim();
         if(!Number.isInteger(r)||!Number.isInteger(c)||r<0||r>=state.grid.rows.length||c<0||c>=5)throw new Error('Tọa độ ô xem trước không hợp lệ.');
-        if(val.split(/\n/).length>2)throw new Error('Mỗi ô tối đa hai dòng: lớp và phân môn.');
+        if(val.split(/\n/).length>2)throw new Error('Mỗi ô tối đa hai dòng: lớp/hoạt động và phân môn.');
         changes.push({r:r,c:c,value:val});
       });
       if(changes.length!==state.grid.rows.length*5 || new Set(changes.map(function(ch){return ch.r+'_'+ch.c;})).size!==changes.length){status('Bảng xem trước thiếu ô hoặc trùng tọa độ. Dừng áp dụng.',true);return;}
@@ -14778,9 +14825,9 @@ window.addEventListener('keydown', function(evt) {
       '<button id="tkbOcrApply" type="button" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold">Xác nhận & Áp dụng</button><button id="tkbOcrSave" type="button" class="px-3 py-2 bg-blue-800 text-white rounded-lg text-xs font-bold">Áp dụng & Lưu TKB</button></div>'+
       '<div class="px-3 py-2"><progress id="tkbOcrProgress" max="100" value="0" class="w-full h-2"></progress><p id="tkbOcrStatus" class="text-xs">Chưa chọn ảnh. Không gửi dữ liệu lên AI API.</p><p id="tkbOcrWarnings" hidden class="text-amber-800 bg-amber-50 p-2 text-xs rounded-lg"></p></div>'+
       '<div id="tkbOcrOldPeriods" hidden class="mx-3 mb-2 p-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs"></div>'+
-      '<div class="grid md:grid-cols-2 flex-1 overflow-hidden"><div class="overflow-auto p-3 border-r"><p class="font-semibold text-sm mb-2">Ảnh gốc (bấm ô bảng bên phải để đối chiếu)</p><canvas id="tkbOcrImage" class="w-full h-auto border"></canvas></div><div class="overflow-auto p-3"><p class="font-semibold text-sm mb-2">Xem trước · Lớp ở trên, phân môn ở dưới (TN cho trải nghiệm)</p><div id="tkbOcrTable" class="min-w-[510px]"></div></div></div>'+ 
+      '<div class="grid md:grid-cols-2 flex-1 overflow-hidden"><div class="overflow-auto p-3 border-r"><p class="font-semibold text-sm mb-2">Ảnh gốc (bấm ô bảng bên phải để đối chiếu)</p><canvas id="tkbOcrImage" class="w-full h-auto border"></canvas></div><div class="overflow-auto p-3"><p class="font-semibold text-sm mb-2">Xem trước · Chào cờ hoặc mã lớp; dòng 2: SH (sinh hoạt), TN (trải nghiệm)</p><div id="tkbOcrTable" class="min-w-[510px]"></div></div></div>'+ 
       '<label class="px-3 py-1 flex gap-2 items-center text-xs font-semibold"><input type="checkbox" id="tkbOcrChecked" /> Tôi đã đối chiếu các ô có trong ảnh với bảng xem trước, kể cả ô trống và cột Thứ 6.</label>'+ 
-      '<div class="p-2 bg-amber-50 text-xs text-amber-900">Chỉ nhập các tiết có trong ảnh: tối đa 5 sáng + 4 chiều. Không nhận Thứ 7, Chủ nhật; không xóa các ca trung tâm hoặc tiết không hiện trong ảnh. Kiểm tra kỹ ô trống trước khi áp dụng.</div></div>';
+      '<div class="p-2 bg-amber-50 text-xs text-amber-900">Chỉ nhập các tiết có trong ảnh: tối đa 5 sáng + 4 chiều. Không nhận Thứ 7, Chủ nhật; không sửa các ca trung tâm. Ô trống ở Thứ 2–Thứ 6 sẽ xóa lịch cũ tương ứng. Kiểm tra kỹ trước khi áp dụng.</div></div>';
     document.body.appendChild(node);
     E('tkbOcrClose').onclick=window.mrvyCloseTkbOcr;
     E('tkbOcrCancel').onclick=function(){window.mrvyCloseTkbOcr();};
