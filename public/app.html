@@ -844,7 +844,7 @@
             <select id="feeClassFilter" onchange="renderTuitionAll()" class="admin-only px-3 py-2 border rounded-xl bg-white font-medium">
               <option value="ALL">Tất cả Lớp</option>
             </select>
-            <select id="feeOverviewMonth" onchange="renderTuitionAll()" class="px-3 py-2 border-2 border-brand-dark rounded-xl bg-white font-bold text-brand-dark shadow-sm"></select>
+            <select id="feeOverviewMonth" onchange="renderTuitionAll();updateExpenseTotals(0)" class="px-3 py-2 border-2 border-brand-dark rounded-xl bg-white font-bold text-brand-dark shadow-sm"></select>
           </div>
         </div>
 
@@ -4092,12 +4092,14 @@ function getStudentDebtDetails(student, targetMonthStr) {
     function updateExpenseTotals(visibleTotal) {
       var totalAmtEl = document.getElementById('expenseModalTotalAmount');
       if (totalAmtEl) totalAmtEl.innerText = formatMoney(visibleTotal) + ' nghìn đ';
-      var allTotal = (appData.expenses || []).reduce(function(sum, e) {
-        return sum + (Number(e.soTien) || 0);
+      var feeMonthEl = document.getElementById('feeOverviewMonth');
+      var selectedFeeMonth = feeMonthEl && feeMonthEl.value ? feeMonthEl.value : getCurrentMonthStr();
+      var monthTotal = (appData.expenses || []).reduce(function(sum, e) {
+        return sum + (isSameMonth(e.thang, selectedFeeMonth) ? (Number(e.soTien) || 0) : 0);
       }, 0);
       var statEl = document.getElementById('statGrandExpense');
-      // Thẻ thống kê tổng KHÔNG thay đổi theo bộ lọc trong modal.
-      if (statEl) statEl.innerText = mrvyExpenseTotalRevealed ? (formatMoney(allTotal * 1000) + ' đ') : '••••••';
+      // Chỉ thẻ tổng quan dùng tháng bộ lọc Học phí; bộ lọc trong modal giữ nguyên.
+      if (statEl) statEl.innerText = mrvyExpenseTotalRevealed ? (formatMoney(monthTotal * 1000) + ' đ') : '••••••';
     }
 
     // Trạng thái khoản chi: hiển thị bộ nhớ phiên ngay, xác nhận Supabase trong nền.
