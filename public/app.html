@@ -877,7 +877,7 @@
               <span class="flex items-center gap-1"><i class="fa-solid fa-file-invoice-dollar text-blue-600"></i> Tiền Chi</span>
               <i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-blue-500"></i>
             </div>
-            <div class="text-base sm:text-xl font-black text-blue-700 font-mono my-1 truncate" id="statGrandExpense">0 đ</div>
+            <div class="text-base sm:text-xl font-black text-blue-700 font-mono my-1 truncate" id="statGrandExpense">Đang tải…</div>
             <div class="text-[10px] sm:text-[11px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 w-max">
               Bấm để xem chi tiết
             </div>
@@ -4088,6 +4088,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         .replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
+    var mrvyExpenseTotalRevealed = true;
     function updateExpenseTotals(visibleTotal) {
       var totalAmtEl = document.getElementById('expenseModalTotalAmount');
       if (totalAmtEl) totalAmtEl.innerText = formatMoney(visibleTotal) + ' nghìn đ';
@@ -4096,7 +4097,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
       }, 0);
       var statEl = document.getElementById('statGrandExpense');
       // Thẻ thống kê tổng KHÔNG thay đổi theo bộ lọc trong modal.
-      if (statEl) statEl.innerText = formatMoney(allTotal * 1000) + ' đ';
+      if (statEl) statEl.innerText = mrvyExpenseTotalRevealed ? (formatMoney(allTotal * 1000) + ' đ') : '••••••';
     }
 
     // Trạng thái khoản chi: hiển thị bộ nhớ phiên ngay, xác nhận Supabase trong nền.
@@ -4122,6 +4123,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         if(expenseHasDraft) return;
         var oldSignature=JSON.stringify(appData.expenses||[]);
         appData.expenses=payload.result.expenses;
+        updateExpenseTotals(0);
         expenseSnapshotVerified=true;
         document.getElementById('expenseModal')?.classList.remove('mrvy-expense-readonly');
         if(typeof syncReferralExpenses==='function')syncReferralExpenses();
@@ -4149,6 +4151,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
     }
     function openExpenseModal() {
       var modal=document.getElementById('expenseModal');if(!modal)return;
+      mrvyExpenseTotalRevealed = true;
       // Mỗi lần mở đều phải xác minh phiên bản mới của Supabase trước khi cho phép lưu/xóa.
       expenseSnapshotVerified=false;
       modal.classList.remove('hidden');
@@ -4215,16 +4218,30 @@ function getStudentDebtDetails(student, targetMonthStr) {
       if (!confirm('Xác nhận xóa khoản chi này?')) return;
       var targetExp = getVisibleExpenses()[indexInFiltered];
       if (!targetExp) return;
-      // Chỉ xóa trên giao diện SAU KHI API xác nhận xóa bản ghi Supabase.
-      if (targetExp.id !== undefined && targetExp.id !== null && !String(targetExp.id).startsWith('CUST_')) {
+      // Mã giới thiệu phải được gỡ trên máy chủ trước khi xóa dòng ở trình duyệt.
+      var referralId = String(targetExp.maHsDuocGioiThieu || '').trim();
+      var isReferral = getExpenseType(targetExp) === 'GIOI_THIEU' && /^\d{3}$/.test(referralId);
+      var persisted = targetExp.id !== undefined && targetExp.id !== null && !String(targetExp.id).startsWith('CUST_');
+      var action = persisted ? 'deleteExpense' : (isReferral ? 'unlinkReferralStudent' : null);
+      if (action) {
         try {
+          var referringStudent = isReferral && (appData.students || []).find(function(s) {
+            return formatStudentId(s.id) === referralId;
+          });
+          var args = persisted ? [sessionStorage.getItem('sessionToken'), targetExp.id]
+            : [sessionStorage.getItem('sessionToken'), referralId, referringStudent ? referringStudent.nguoi_gioi_thieu : ''];
           var response = await fetch('/api/rpc', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action: 'deleteExpense', args: [sessionStorage.getItem('sessionToken'), targetExp.id] })
+            body: JSON.stringify({ action: action, args: args })
           });
           var result = await response.json();
           if (!response.ok || result.error || !result.result || !result.result.success) {
             throw new Error(result.error || (result.result && result.result.message) || 'Xóa không thành công');
+          }
+          if (result.result.unlinkedStudentId) {
+            (appData.students || []).forEach(function(s) {
+              if (formatStudentId(s.id) === result.result.unlinkedStudentId) s.nguoi_gioi_thieu = '';
+            });
           }
         } catch (err) { showToast('Không thể xóa trên Supabase: ' + err.message, true); return; }
       }
@@ -4250,10 +4267,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         });
         var noiDungText = referredNameCode;
         if (receipts.length > 0) {
-          receipts.sort(function(a, b) { return toStandardDateStr(a.date).localeCompare(toStandardDateStr(b.date)); });
-          noiDungText += ' — đã đóng tháng ' + (receipts[0].month || 'đầu tiên');
-        } else {
-          noiDungText += ' — ' + (s.startMonth ? 'tháng ' + s.startMonth : 'chưa đóng học phí');
+          noiDungText += ' — đã đóng';
         }
         var targetId = formatStudentId(s.id);
         var expObj = appData.expenses.find(function(exp) { return exp.maHsDuocGioiThieu === targetId; });
@@ -4297,7 +4311,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         return '<tr class="hover:bg-slate-50 transition border-b border-slate-100">' +
           '<td class="p-2 text-center font-bold text-slate-400">' + (idx + 1) + '</td>' +
           '<td class="p-2"><select onchange="updateExpField(' + idx + ', \'loaiChi\', this.value)" class="inp-loai w-full px-2.5 py-1.5 border rounded-lg bg-white text-xs font-bold text-slate-700">' +
-            '<option value="GIOI_THIEU"' + (loaiChi === 'GIOI_THIEU' ? ' selected' : '') + '>Tiền giới thiệu</option>' +
+            '<option value="GIOI_THIEU"' + (loaiChi === 'GIOI_THIEU' ? ' selected' : '') + '>Thưởng</option>' +
             '<option value="KHAC"' + (loaiChi === 'KHAC' ? ' selected' : '') + '>Tiền chi khác</option></select></td>' +
           '<td class="p-2"><input type="text" value="' + safeExpenseAttr(exp.khoanChi) + '" onchange="updateExpField(' + idx + ', \'khoanChi\', this.value)" class="inp-khoan w-full px-2.5 py-1.5 border rounded-lg bg-white font-bold text-slate-800 text-xs" placeholder="Tên khoản chi..."></td>' +
           '<td class="p-2"><input type="text" value="' + safeExpenseAttr(exp.noiDung) + '" onchange="updateExpField(' + idx + ', \'noiDung\', this.value)" class="inp-noidung w-full px-2.5 py-1.5 border rounded-lg bg-white font-medium text-slate-700 text-xs" placeholder="Nội dung..."></td>' +
@@ -4362,6 +4376,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
     }
 
     function renderAllViews() {
+      updateExpenseTotals(0);
       initAllDropdowns();
       populateFeeStudentSelect();
       renderPostsList();
@@ -13679,7 +13694,7 @@ function applyGuestStudentLock() {
       <!-- Header -->
       <div class="bg-brand-dark text-white px-6 py-4 flex items-center justify-between flex-shrink-0">
         <h3 class="font-bold text-base sm:text-lg flex items-center gap-2">
-          <i class="fa-solid fa-file-invoice-dollar text-emerald-400"></i> Bảng Thống Kê Tiền Chi (Hoa Hồng & Khoản Chi Khác)
+          <i class="fa-solid fa-file-invoice-dollar text-emerald-400"></i> Bảng Thống Kê Tiền Chi (Thưởng & Khoản Chi Khác)
         </h3>
         <button onclick="closeExpenseModal()" class="text-slate-400 hover:text-white cursor-pointer text-lg">
           <i class="fa-solid fa-xmark"></i>
@@ -13697,7 +13712,7 @@ function applyGuestStudentLock() {
           <span class="font-bold text-slate-700 ml-2">Loại chi:</span>
           <select id="expenseTypeFilter" onchange="renderExpenseTable()" class="px-3 py-1.5 border rounded-xl bg-white font-bold text-blue-800">
             <option value="ALL">Tất cả khoản chi</option>
-            <option value="GIOI_THIEU">Tiền giới thiệu</option>
+            <option value="GIOI_THIEU">Thưởng</option>
             <option value="KHAC">Tiền chi khác</option>
           </select>
         </div>
