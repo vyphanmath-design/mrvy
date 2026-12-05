@@ -618,7 +618,7 @@
                 <i class="fa-solid fa-user-plus"></i> + Thêm vào danh sách (Điền tiếp)
               </button>
               <button type="button" onclick="saveQueuedStudentsOrSingle()" id="btnSaveStu" class="w-full sm:w-auto px-6 bg-brand-green hover:bg-emerald-700 text-white font-semibold py-2 rounded-lg text-sm transition shadow-md flex items-center justify-center gap-2 active:scale-95">
-                <i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ Lên Sheet
+                <i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ
               </button>
             </div>
           </form>
@@ -626,7 +626,7 @@
           <div id="queuedStudentsBox" class="hidden space-y-2 border-t pt-3 mt-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <i class="fa-solid fa-list-check text-purple-600"></i> Các học sinh đang đợi lưu lên Sheet:
+                <i class="fa-solid fa-list-check text-purple-600"></i> Các học sinh đang đợi lưu:
               </span>
               <button type="button" onclick="clearStudentQueue()" class="text-red-500 hover:text-red-700 text-xs font-bold">
                 Xóa tất cả
@@ -640,7 +640,7 @@
         <div id="stuSubTabListPanel" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
           <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b">
             <div class="flex items-center gap-2">
-              <h2 class="font-bold text-brand-dark">Danh Sách Học Sinh Trong Sheet</h2>
+              <h2 class="font-bold text-brand-dark">Danh Sách Học Sinh</h2>
               <span id="studentCountBadge" class="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full">0 Học Sinh</span>
             </div>
             
@@ -2701,6 +2701,64 @@
       });
     }
 
+    // MRVY: Chỉ chuyển biểu mẫu thu phí hiện có vào popup; không sao chép form hoặc thay nghiệp vụ.
+    var mrvyFeePopupAnchor = null;
+    var mrvyFeePopupPreviousFocus = null;
+    function mrvyFeePopupIsOpen() {
+      return !!document.getElementById('mrvyQuickFeePopup');
+    }
+    function openQuickFeePopup() {
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') return;
+      if (mrvyFeePopupIsOpen()) return;
+      var formBox = document.getElementById('formCreateTuitionBox');
+      if (!formBox || !formBox.parentNode) return;
+      mrvyFeePopupAnchor = document.createComment('Vị trí gốc biểu mẫu thu học phí');
+      formBox.parentNode.insertBefore(mrvyFeePopupAnchor, formBox);
+      mrvyFeePopupPreviousFocus = document.activeElement;
+
+      var layer = document.createElement('div');
+      layer.id = 'mrvyQuickFeePopup';
+      layer.className = 'fixed inset-0 z-[1300] flex items-center justify-center p-3 sm:p-5';
+      layer.setAttribute('role', 'dialog');
+      layer.setAttribute('aria-modal', 'true');
+      layer.setAttribute('aria-label', 'Lập phiếu thu học phí');
+      layer.innerHTML = '<div class="absolute inset-0 bg-slate-900/65" onclick="closeQuickFeePopup()"></div>' +
+        '<div class="relative w-full max-w-[525px] max-h-[92vh] overflow-y-auto custom-scrollbar rounded-2xl bg-white shadow-2xl">' +
+          '<div class="sticky top-0 z-10 flex items-center justify-between bg-slate-900 px-5 py-3 text-white">' +
+            '<span class="text-sm font-bold"><i class="fa-solid fa-receipt mr-1.5"></i> Lập phiếu thu học phí</span>' +
+            '<button type="button" onclick="closeQuickFeePopup()" class="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">Đóng <i class="fa-solid fa-xmark ml-1"></i></button>' +
+          '</div><div id="mrvyQuickFeePopupBody"></div>' +
+        '</div>';
+      document.body.appendChild(layer);
+      document.getElementById('mrvyQuickFeePopupBody').appendChild(formBox);
+      var title = formBox.querySelector('h3');
+      if (title) title.classList.add('hidden');
+      var amountField = document.getElementById('feeAmount');
+      if (amountField) amountField.focus({preventScroll:true});
+    }
+    function closeQuickFeePopup() {
+      if (!mrvyFeePopupIsOpen()) return;
+      var saveBtn = document.getElementById('btnSaveFee');
+      if (saveBtn && saveBtn.disabled) return;
+      var formBox = document.getElementById('formCreateTuitionBox');
+      if (formBox && mrvyFeePopupAnchor && mrvyFeePopupAnchor.parentNode) {
+        mrvyFeePopupAnchor.parentNode.insertBefore(formBox, mrvyFeePopupAnchor);
+        mrvyFeePopupAnchor.remove();
+      }
+      mrvyFeePopupAnchor = null;
+      var title = formBox ? formBox.querySelector('h3') : null;
+      if (title) title.classList.remove('hidden');
+      var layer = document.getElementById('mrvyQuickFeePopup');
+      if (layer) layer.remove();
+      if (mrvyFeePopupPreviousFocus && document.contains(mrvyFeePopupPreviousFocus)) {
+        try { mrvyFeePopupPreviousFocus.focus({preventScroll:true}); } catch (e) {}
+      }
+      mrvyFeePopupPreviousFocus = null;
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && mrvyFeePopupIsOpen()) closeQuickFeePopup();
+    });
+
     function quickFillTuition(studentId, amount, targetMonthStr, isSurplus) {
   populateFeeStudentSelect('');
 
@@ -2760,30 +2818,7 @@
     }
   }
 
-  var formBox =
-    document.getElementById('formCreateTuitionBox');
-
-  if (formBox) {
-
-    formBox.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center'
-    });
-
-    formBox.classList.add(
-      'ring-4',
-      'ring-emerald-400'
-    );
-
-    setTimeout(function() {
-
-      formBox.classList.remove(
-        'ring-4',
-        'ring-emerald-400'
-      );
-
-    }, 1500);
-  }
+  openQuickFeePopup();
 
   showToast(
     isSurplus
@@ -2826,12 +2861,7 @@
       autoFillExpectedFee();
       if (feeAmountInput) feeAmountInput.value = formatMoney(totalAmount);
 
-      var formBox = document.getElementById('formCreateTuitionBox');
-      if (formBox) {
-        formBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        formBox.classList.add('ring-4', 'ring-amber-400');
-        setTimeout(function() { formBox.classList.remove('ring-4', 'ring-amber-400'); }, 1500);
-      }
+      openQuickFeePopup();
 
       showToast('Đã chuẩn bị phiếu thu gộp ' + formatMoney(totalAmount) + ' đ!');
     }
@@ -4583,14 +4613,14 @@ function getStudentDebtDetails(student, targetMonthStr) {
       var box = document.getElementById('queuedStudentsBox');
       var list = document.getElementById('queuedStudentsList');
       var badge = document.getElementById('queueCountBadge');
-      var btnSave = document.getElementById('btnSaveBatchStu');
+      var btnSave = document.getElementById('btnSaveStu');
 
       if (!box || !list) return;
 
       if (studentQueue.length === 0) {
         box.classList.add('hidden');
         if (badge) badge.classList.add('hidden');
-        if (btnSave) btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ Lên Sheet';
+        if (btnSave) btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ';
         return;
       }
 
@@ -4600,7 +4630,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         badge.innerText = 'Đang đợi: ' + studentQueue.length + ' em';
       }
       if (btnSave) {
-        btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu Tất Cả (' + studentQueue.length + ' em) Lên Sheet';
+        btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu Tất Cả (' + studentQueue.length + ' em)';
       }
 
       list.innerHTML = studentQueue.map(function(s, idx) {
@@ -4612,7 +4642,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
       }).join('');
     }
 
-    // 5. Lưu toàn bộ hàng đợi lên Google Sheet
+    // 5. Lưu toàn bộ hàng đợi lên hệ thống
     function saveQueuedStudentsOrSingle() {
       var nameCurrent = document.getElementById('stuName') ? document.getElementById('stuName').value.trim() : '';
 
@@ -4647,43 +4677,29 @@ function getStudentDebtDetails(student, targetMonthStr) {
       }
 
       var listToSave = studentQueue.slice();
-      var btn = document.getElementById('btnSaveBatchStu');
+      var btn = document.getElementById('btnSaveStu');
       if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu ' + listToSave.length + ' em...';
 
      if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(function(data) {
-            if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ Lên Sheet';
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ';
             if (data) {
               appData = data;
             }
             studentQueue = [];
             renderStudentQueue();
             renderAllViews();
-            // Chỉ chuyển danh sách khi máy chủ đã xác nhận lưu thành công.
-            if (data && data.success !== false && Array.isArray(data.students)) {
-              switchStudentSubTab('list');
-              var lastClass = String((listToSave[listToSave.length - 1] || {}).className || '').trim();
-              if (lastClass && typeof selectClassFromDirectory === 'function') {
-                selectClassFromDirectory('studentTab', lastClass);
-              }
-              // Thêm mới có mã tăng dần, luôn nằm cuối danh sách của lớp.
-              var names = listToSave.map(function(s){return String(s.name||'').trim().toLowerCase();});
-              var rows = Array.from(document.querySelectorAll('#studentTableBody tr'));
-              var recent = rows.filter(function(tr){return names.some(function(n){return n && tr.textContent.toLowerCase().includes(n);});});
-              recent.forEach(function(tr){tr.style.boxShadow='inset 4px 0 0 #10b981';tr.style.backgroundColor='#ecfdf5';});
-              if (recent.length) recent[recent.length-1].scrollIntoView({behavior:'smooth',block:'nearest'});
-            }
-            showToast('Đã đồng bộ thành công và làm mới dữ liệu!');
+            showToast('Đã nhập thành công ' + listToSave.length + ' hồ sơ học sinh lên hệ thống.');
           })
           .withFailureHandler(function(err) {
-            if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ Lên Sheet';
-            showToast('Lỗi lưu Sheet: ' + (err.message || err), true);
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ';
+            showToast('Lỗi lưu hồ sơ: ' + (err.message || err), true);
           })
           .saveStudent(sessionStorage.getItem('sessionToken'), listToSave);
       } else {
         setTimeout(function() {
-          if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ Lên Sheet';
+          if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu & Đồng Bộ';
           studentQueue = [];
           renderStudentQueue();
           showToast('Đã lưu ' + listToSave.length + ' học sinh!');
@@ -4709,6 +4725,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
       }
       if (panelList) panelList.classList.toggle('hidden', tab !== 'list');
       if (panelReg) panelReg.classList.toggle('hidden', tab !== 'register');
+      if (tab === 'list' && typeof renderStudentsTable === 'function') renderStudentsTable();
     }
 
     function switchAttendanceSubTab(tab) {
@@ -6590,7 +6607,7 @@ var editAttContext = { studentId: null, dateStr: null };
       // CHỈ RENDER LẠI TAB HỌC PHÍ ĐỂ GIỮ NGUYÊN BỘ LỌC CỦA NGƯỜI DÙNG
       renderTuitionAll(); 
       showToast('Đang đồng bộ phiếu thu lên hệ thống...');
-      setTimeout(scrollToHistoryTable, 150);
+      if (!mrvyFeePopupIsOpen()) setTimeout(scrollToHistoryTable, 150);
 
       // =========================================================
       // ĐỒNG BỘ NGẦM LÊN GOOGLE SHEET
@@ -6607,6 +6624,7 @@ var editAttContext = { studentId: null, dateStr: null };
               btn.disabled = false;
               btn.innerHTML = '<i class="fa-solid fa-receipt"></i> Nhập biên lai';
             }
+            if (mrvyFeePopupIsOpen()) closeQuickFeePopup();
             showToast(method === 'Quỹ còn dư' ? '✓ Đã tạo phiếu thu thanh toán bằng quỹ dư.' : '✓ Đã lưu phiếu thu thành công!');
           })
           .withFailureHandler(function(err) {
@@ -11113,7 +11131,6 @@ function applyGuestStudentLock() {
       if (!dueMonths.length) return showToast('Không còn khoản phải thu đến ' + monthLabel + '.', true);
 
       closeStaffFullProfileModal();
-      switchTab('tab-hocphi');
       setTimeout(function() {
         if (dueMonths.length === 1) {
           quickFillTuition(stu.id, Number(dueMonths[0].debtAmount), dueMonths[0].month, false);
