@@ -2733,8 +2733,6 @@
       document.getElementById('mrvyQuickFeePopupBody').appendChild(formBox);
       var title = formBox.querySelector('h3');
       if (title) title.classList.add('hidden');
-      var amountField = document.getElementById('feeAmount');
-      if (amountField) amountField.focus({preventScroll:true});
     }
     function closeQuickFeePopup() {
       if (!mrvyFeePopupIsOpen()) return;
