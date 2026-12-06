@@ -13059,6 +13059,102 @@ function applyGuestStudentLock() {
     currentDeg: 0
   };
 
+  // Âm thanh vòng quay: chỉ phát sau khi người dùng bấm Quay; không tải nhạc ngoài.
+  var wheelMusicKey = 'mrvy_lucky_wheel_music_enabled';
+  var wheelMusic = {enabled:true,ctx:null,voices:[]};
+  try { wheelMusic.enabled = localStorage.getItem(wheelMusicKey) !== '0'; } catch (e) {}
+
+  function updateWheelMusicButton() {
+    var btn = document.getElementById('wheelMusicToggleBtn');
+    if (!btn) return;
+    var supported = !!(window.AudioContext || window.webkitAudioContext);
+    btn.disabled = !supported;
+    btn.textContent = !supported ? '🔇 Không hỗ trợ nhạc' : (wheelMusic.enabled ? '🔊 Nhạc: Bật' : '🔇 Nhạc: Tắt');
+    btn.setAttribute('aria-pressed', wheelMusic.enabled && supported ? 'true' : 'false');
+    btn.title = 'Bật hoặc tắt nhạc của vòng quay may mắn';
+    btn.style.background = wheelMusic.enabled && supported ? '#e0f2fe' : '#fff';
+    btn.style.color = wheelMusic.enabled && supported ? '#075985' : '#64748b';
+  }
+
+  function stopWheelMusic() {
+    var active = wheelMusic.voices.splice(0);
+    active.forEach(function(osc) {
+      try { osc.stop(); } catch (e) {}
+    });
+  }
+
+  function scheduleWheelNote(freq, start, length, volume, type) {
+    var ctx = wheelMusic.ctx;
+    if (!ctx) return;
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(volume, start + Math.min(0.018, length / 3));
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    wheelMusic.voices.push(osc);
+    osc.onended = function() {
+      var idx = wheelMusic.voices.indexOf(osc);
+      if (idx >= 0) wheelMusic.voices.splice(idx, 1);
+      try { osc.disconnect(); gain.disconnect(); } catch (e) {}
+    };
+    osc.start(start);
+    osc.stop(start + length + 0.01);
+  }
+
+  function startWheelMusic(seconds) {
+    stopWheelMusic();
+    if (!wheelMusic.enabled) return;
+    try {
+      var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!wheelMusic.ctx || wheelMusic.ctx.state === 'closed') wheelMusic.ctx = new AudioContextClass();
+      if (wheelMusic.ctx.state === 'suspended') wheelMusic.ctx.resume().catch(function(){});
+      var t0 = wheelMusic.ctx.currentTime + 0.015;
+      var duration = Math.max(0.16, Math.min(2.0, Number(seconds) || 1.35));
+      var melody = [392,466.16,523.25,587.33,698.46,783.99,698.46,932.33,1046.50,1174.66,1244.51,1396.91,1567.98];
+      var step = duration / melody.length;
+      for (var i = 0; i < melody.length; i++) {
+        scheduleWheelNote(melody[i], t0 + step * i, Math.max(0.045, step * 0.85), 0.045, 'triangle');
+        if (i % 3 === 0) scheduleWheelNote(130.81 * Math.pow(2, (i % 4) / 12), t0 + step * i, Math.max(0.07, step * 1.35), 0.022, 'sine');
+      }
+    } catch (e) {
+      stopWheelMusic();
+    }
+  }
+
+  function finishWheelMusic() {
+    stopWheelMusic();
+    if (!wheelMusic.enabled || !wheelMusic.ctx) return;
+    try {
+      var t0 = wheelMusic.ctx.currentTime + 0.025;
+      [523.25,659.26,783.99,1046.5].forEach(function(f, i) {
+        scheduleWheelNote(f, t0 + i * 0.13, i === 3 ? 0.52 : 0.19, i === 3 ? 0.075 : 0.055, 'triangle');
+      });
+    } catch (e) { stopWheelMusic(); }
+  }
+
+  window.toggleLuckyWheelMusic = function() {
+    wheelMusic.enabled = !wheelMusic.enabled;
+    try { localStorage.setItem(wheelMusicKey, wheelMusic.enabled ? '1' : '0'); } catch (e) {}
+    if (!wheelMusic.enabled) stopWheelMusic();
+    else if (window.__wheelState.spinning) {
+      var remaining = (window.__wheelState.spinEndAt || 0) - performance.now();
+      if (remaining > 0) startWheelMusic(remaining / 1000);
+    }
+    updateWheelMusicButton();
+  };
+
+  window.closeLuckyWheelModal = function() {
+    stopWheelMusic();
+    var modal = document.getElementById('luckyWheelModal');
+    if (modal) modal.remove();
+  };
+  window.addEventListener('pagehide', stopWheelMusic);
+
   // Lấy danh sách học sinh CÓ MẶT + ĐI BÙ trong ngày dStr theo đúng lớp đang xem
   window.getPresentStudentsForOverviewDate = function(dStr) {
     var d = window.appData || {};
@@ -13403,6 +13499,7 @@ function applyGuestStudentLock() {
     ws.rewardPrizes = Array.isArray(window.appData && window.appData.wheelPrizes)
       ? window.appData.wheelPrizes.slice() : [];
     ws.mode = 'students';
+    stopWheelMusic();
     var old = document.getElementById('luckyWheelModal');
     if (old) old.remove();
 
@@ -13414,7 +13511,7 @@ function applyGuestStudentLock() {
         <div style="padding:14px 20px;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <div><h3 style="font-size:17px;font-weight:900;color:#fcd34d;margin:0;">🎡 Vòng quay may mắn</h3>
           <p id="wheelSubCount" style="font-size:12px;color:#cbd5e1;font-weight:600;margin:4px 0 0;">Chọn chế độ quay bên dưới</p></div>
-          <button type="button" onclick="document.getElementById('luckyWheelModal').remove()" style="border:0;border-radius:50%;width:32px;height:32px;background:#334155;color:white;cursor:pointer;font-size:18px;">✕</button>
+          <button type="button" onclick="closeLuckyWheelModal()" style="border:0;border-radius:50%;width:32px;height:32px;background:#334155;color:white;cursor:pointer;font-size:18px;" title="Đóng vòng quay và dừng nhạc">✕</button>
         </div>
         <div style="padding:12px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap;background:#f1f5f9;">
           <button id="wheelModeStudents" type="button" onclick="setLuckyWheelMode('students')" style="border:1px solid #cbd5e1;border-radius:12px;padding:9px 13px;font-weight:800;cursor:pointer;">👥 Quay chọn học sinh</button>
@@ -13443,6 +13540,7 @@ function applyGuestStudentLock() {
           </div>
           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:9px;">
             <button type="button" id="wheelSpinBtn" onclick="spinLuckyWheelNow()" style="padding:11px 25px;border-radius:999px;background:linear-gradient(90deg,#e11d48,#f59e0b);color:#fff;border:0;font-weight:900;font-size:14px;cursor:pointer;">⚡ QUAY NHANH</button>
+            <button type="button" id="wheelMusicToggleBtn" onclick="toggleLuckyWheelMusic()" aria-pressed="true" style="padding:9px 13px;border-radius:12px;background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;font-weight:800;font-size:12px;cursor:pointer;">🔊 Nhạc: Bật</button>
             <label id="wheelStudentsOnlyOptions" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#334155;background:#fff;padding:9px 12px;border-radius:12px;border:1px solid #cbd5e1;cursor:pointer;">
               <input type="checkbox" id="chkRemoveAfterSpin" checked> Loại tên đã quay
             </label>
@@ -13465,11 +13563,13 @@ function applyGuestStudentLock() {
     });
     document.getElementById('wheelPrizeInput').value = ws.rewardPrizes.join('\n');
     window.setLuckyWheelMode(initialMode === 'prizes' || !list.length ? 'prizes' : 'students');
+    updateWheelMusicButton();
   };
 
   window.setLuckyWheelMode = function(mode) {
     var ws = window.__wheelState;
     if (ws.spinning) return;
+    stopWheelMusic();
     ws.mode = mode === 'prizes' ? 'prizes' : 'students';
     ws.currentDeg = 0;
     ws.remaining = ws.mode === 'prizes'
@@ -13588,14 +13688,17 @@ function applyGuestStudentLock() {
     var randomAngle=Math.floor(Math.random()*360);
     var totalDelta=extraSpins+randomAngle, startDeg=ws.currentDeg;
     var duration=1350, startTime=null;
+    ws.spinEndAt = performance.now() + duration;
+    startWheelMusic(duration / 1000);
     function animateWheel(ts) {
-      if (!document.getElementById('luckyWheelModal')) {ws.spinning=false;return;}
+      if (!document.getElementById('luckyWheelModal')) {stopWheelMusic();ws.spinning=false;return;}
       if (!startTime) startTime=ts;
       var progress=Math.min((ts-startTime)/duration,1);
       ws.currentDeg=startDeg+totalDelta*(1-Math.pow(1-progress,3));
       window.drawLuckyWheelCanvas();
       if (progress<1) {requestAnimationFrame(animateWheel);return;}
       ws.spinning=false;ws.currentDeg=ws.currentDeg%360;
+      finishWheelMusic();
       var n=ws.remaining.length, sliceDeg=360/n;
       var normalized=(360-(ws.currentDeg%360))%360;
       var winIdx=Math.floor(normalized/sliceDeg)%n;
