@@ -2324,7 +2324,7 @@
       
       // Dòng 1: Họ và Tên (Lớp: ... - Mã HS: ...)
       var formattedId = formatStudentId(t.studentId || (student ? student.id : ''));
-      var className = (student && (student.className || student.grade)) ? (student.className || student.grade) : (t.className || '');
+      var className = t.className || (student ? (student.className || student.grade) : '');
       
       var extraInfo = [];
       if (className) extraInfo.push('Lớp: ' + className);
@@ -3069,6 +3069,27 @@ function getStudentFirstAttendanceMonth(student) {
 
 // --- 3. TÍNH HỌC PHÍ DỰ KIẾN THEO THÁNG (CÁ NHÂN ĐƯỢC ƯU TIÊN VÀ BỎ QUA KIỂM TRA NGÀY VÀO HỌC) ---
 // --- 3. TÍNH HỌC PHÍ DỰ KIẾN THEO THÁNG (CÁ NHÂN ĐƯỢC ƯU TIÊN VÀ BỎ QUA KIỂM TRA NGÀY VÀO HỌC) ---
+function mrvyGetFinanceClassAtMonth(student, monthStr) {
+  if (!student) return {className:'',grade:''};
+  var history=((appData && appData.classTransitions)||[])
+    .filter(function(r){return formatStudentId(r.studentId)===formatStudentId(student.id);})
+    .slice().sort(function(a,b){return Number(a.id)-Number(b.id);});
+  if (!history.length) return {className:student.className||'',grade:student.grade||''};
+  var feeClass=String(history[0].oldClass||'');
+  var feeGrade=String(history[0].oldGrade||'');
+  var key=mrvyFinanceMonthKey(monthStr);
+  if(!key) return {className:feeClass,grade:feeGrade};
+  var year=Math.floor((key-1)/12),month=key-year*12;
+  var firstDay=year+'-'+String(month).padStart(2,'0')+'-01';
+  history.forEach(function(entry){
+    if(String(entry.date||'').slice(0,10)<=firstDay){
+      feeClass=String(entry.newClass||'');
+      feeGrade=String(entry.newGrade||'');
+    }
+  });
+  return {className:feeClass,grade:feeGrade};
+}
+
 function getStudentExpectedRateItemsByMonth(student, monthStr) {
   if (!student) return [];
   
@@ -3077,7 +3098,8 @@ function getStudentExpectedRateItemsByMonth(student, monthStr) {
 
   var targetMonth = String(monthStr || getCurrentMonthStr()).trim();
   var rates = appData.customRates || [];
-  var studentGradeClean = normalizeGradeKey(student.grade);
+  var applicable = mrvyGetFinanceClassAtMonth(student,targetMonth);
+  var studentGradeClean = normalizeGradeKey(applicable.grade);
   var cleanStuId = formatStudentId(student.id);
 
   // ƯU TIÊN 1: HỌC PHÍ CÁ NHÂN (So sánh chuẩn Mã HS 3 chữ số để nhận diện tức thì)
@@ -3107,21 +3129,21 @@ function getStudentExpectedRateItemsByMonth(student, monthStr) {
   }
 
   // ƯU TIÊN 2: HỌC PHÍ THEO LỚP
-  var stuClassKey = String(student.className || '').trim().toUpperCase();
+  var stuClassKey = String(applicable.className || '').trim().toUpperCase();
   var classRates = rates.filter(function(r) {
     var rateClassKey = String(r.key || '').trim().toUpperCase();
     return String(r.type || '').toUpperCase() === 'CLASS' && rateClassKey === stuClassKey && isSameMonth(r.month, targetMonth);
   });
   if (classRates.length > 0) {
-    return [{ id: 'CLASS_' + student.className, label: 'Học phí lớp ' + student.className, amount: Number(classRates[classRates.length - 1].amount) || 0 }];
+    return [{ id: 'CLASS_' + applicable.className, label: 'Học phí lớp ' + applicable.className, amount: Number(classRates[classRates.length - 1].amount) || 0 }];
   }
 
   // ƯU TIÊN 3: HỌC PHÍ THEO KHỐI
   var gradeRates = rates.filter(function(r) {
-    return String(r.type || '').toUpperCase() === 'GRADE' && (normalizeGradeKey(r.key) === studentGradeClean || cleanName(r.key).includes(cleanName(student.grade))) && isSameMonth(r.month, targetMonth);
+    return String(r.type || '').toUpperCase() === 'GRADE' && (normalizeGradeKey(r.key) === studentGradeClean || cleanName(r.key).includes(cleanName(applicable.grade))) && isSameMonth(r.month, targetMonth);
   });
   if (gradeRates.length > 0) {
-    return [{ id: 'GRADE_' + student.grade, label: 'Học phí ' + student.grade, amount: Number(gradeRates[gradeRates.length - 1].amount) || 0 }];
+    return [{ id: 'GRADE_' + applicable.grade, label: 'Học phí ' + applicable.grade, amount: Number(gradeRates[gradeRates.length - 1].amount) || 0 }];
   }
 
   return [];
@@ -3483,7 +3505,33 @@ function getStudentDebtDetails(student, targetMonthStr) {
         'title="Bấm để xem hồ sơ chi tiết">' + name + '</button>';
     }
 
+    function mrvyFinanceAuditEscape(v){
+      return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});
+    }
+    function mrvyRenderFinanceAudit(){
+      var tab=document.getElementById('tab-hocphi');
+      if(!tab)return;
+      var old=document.getElementById('mrvyFinanceAuditPanel');
+      if(!currentUser || String(currentUser.role||'').toUpperCase()!=='ADMIN'){
+        if(old)old.remove();return;
+      }
+      var panel=old||document.createElement('details');
+      if(!old){panel.id='mrvyFinanceAuditPanel';panel.className='bg-white rounded-2xl border border-slate-200 p-4 text-xs';tab.appendChild(panel);}
+      var a=((appData&&appData.rateAudit)||[]).slice(0,60);
+      var b=((appData&&appData.receiptAudit)||[]).slice(0,40);
+      var c=((appData&&appData.classTransitions)||[]).slice(-60).reverse();
+      var opened=panel.open;
+      panel.innerHTML='<summary class="cursor-pointer font-bold text-brand-dark">Nhật ký chuyển lớp, học phí & phiếu thu (Admin) · '+(a.length+b.length+c.length)+' mục gần nhất</summary>'+
+        '<div class="mt-3 space-y-2 max-h-80 overflow-y-auto custom-scrollbar">'+
+        a.map(function(r){return '<div class="border-b py-2">'+mrvyFinanceAuditEscape(r.thoi_diem)+' · '+mrvyFinanceAuditEscape(r.nguoi_sua)+' · '+mrvyFinanceAuditEscape(r.hanh_dong)+' '+mrvyFinanceAuditEscape(r.loai)+' '+mrvyFinanceAuditEscape(r.khoa)+' ('+mrvyFinanceAuditEscape(r.thang)+') · '+mrvyFinanceAuditEscape(r.muc_cu==null?'Chưa có':Number(r.muc_cu).toLocaleString('vi-VN'))+' → <b>'+mrvyFinanceAuditEscape(Number(r.muc_moi).toLocaleString('vi-VN'))+' đ</b></div>';}).join('')+
+        b.map(function(r){var old=r.du_lieu_cu||{},now=r.du_lieu_moi||{};return '<div class="border-b py-2 text-amber-800">'+mrvyFinanceAuditEscape(r.thoi_diem)+' · '+mrvyFinanceAuditEscape(r.nguoi_sua)+' · '+mrvyFinanceAuditEscape(r.hanh_dong)+' phiếu #'+mrvyFinanceAuditEscape(r.phieu_id)+' (HS '+mrvyFinanceAuditEscape(r.ma_hs)+'): '+mrvyFinanceAuditEscape(old.so_tien)+' → '+mrvyFinanceAuditEscape(now.so_tien==null?'Đã xóa':now.so_tien)+'</div>';}).join('')+
+        c.map(function(r){return '<div class="border-b py-2 text-indigo-800">'+mrvyFinanceAuditEscape(r.date)+' · HS '+mrvyFinanceAuditEscape(r.studentId)+' · Chuyển '+mrvyFinanceAuditEscape(r.oldClass)+' → '+mrvyFinanceAuditEscape(r.newClass)+' (học phí xác định theo lớp ngày đầu tháng)</div>';}).join('')+
+        '</div>';
+      panel.open=opened;
+    }
+
     function renderTuitionAll() {
+      mrvyRenderFinanceAudit();
       var filterGrade = document.getElementById('feeGradeFilter') ? document.getElementById('feeGradeFilter').value : 'NONE';
       var search = document.getElementById('feeSearch') ? document.getElementById('feeSearch').value.toLowerCase().trim() : '';
       var warningContainer = document.getElementById('debtWarningList');
@@ -4542,30 +4590,32 @@ function getStudentDebtDetails(student, targetMonthStr) {
   if (!newClass) return;
 
   var student = (appData.students || []).find(function(s) { return s.id === id; });
-  if (student) student.className = newClass;
+  if(!student) return showToast('Không tìm thấy học sinh, hãy tải lại.',true);
+  if(newClass===student.className)return showToast('Học sinh đã thuộc lớp này.',true);
+  if(!confirm('Chuyển '+student.name+' từ '+student.className+' sang '+newClass+'?\nHọc phí tháng hiện tại áp dụng lớp đang học vào ngày 01; chuyển giữa tháng không thu thêm mức lớp mới.\nĐiểm danh, phiếu thu và tiền dư không bị xóa (trừ lớp Đợi).'))return;
 
   // Hiển thị trạng thái đang tải trên nút bấm
   var btn = document.getElementById('btnConfirmMove');
-  if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+  if (btn) {btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...'; btn.disabled=true;}
 
   if (typeof google !== 'undefined' && google.script && google.script.run) {
     google.script.run
       .withSuccessHandler(function(data) {
-        if (btn) btn.innerHTML = 'Xác Nhận';
+        if (btn) {btn.innerHTML = 'Xác Nhận';btn.disabled=false;}
         closeMoveClassModal();
         if (data) appData = data;
-        renderStudentsTable(); // CHỈ VẼ LẠI BẢNG (Giữ nguyên bộ lọc)
+        renderStudentsTable();
+        if(typeof renderTuitionAll==='function')renderTuitionAll();
         showToast('Đã chuyển học sinh sang lớp ' + newClass + '!');
       })
       .withFailureHandler(function(err) {
-        if (btn) btn.innerHTML = 'Xác Nhận';
+        if (btn) {btn.innerHTML = 'Xác Nhận';btn.disabled=false;}
         showToast('Lỗi chuyển lớp: ' + (err.message || err), true);
       })
-      .updateStudentClass(sessionStorage.getItem('sessionToken'), id, student ? student.name : '', newClass);
+      .updateStudentClass(sessionStorage.getItem('sessionToken'), id, student.name, newClass, student.className||'',student.grade||'');
   } else {
-    if (btn) btn.innerHTML = 'Xác Nhận';
-    closeMoveClassModal();
-    renderStudentsTable(); // CHỈ VẼ LẠI BẢNG (Giữ nguyên bộ lọc)
+    if (btn) {btn.innerHTML = 'Xác Nhận';btn.disabled=false;}
+    showToast('Cần kết nối máy chủ để chuyển lớp an toàn.',true);
   }
 }
 
@@ -5705,16 +5755,9 @@ var editAttContext = { studentId: null, dateStr: null };
         return compareMonths(m.month, calculationMonth) <= 0;
       });
 
-      if (validDebtMonths.length === 0) {
-        var exp = getStudentExpectedRateByMonth(s, calculationMonth);
-        var paid = getStudentPaidTotalByMonth(s.id, s.name, calculationMonth);
-        var need = Math.max(0, exp - paid);
-        if (need > 0) {
-          validDebtMonths.push({ month: calculationMonth, debtAmount: need });
-        }
-      }
-
-      var totalDebt = validDebtMonths.reduce(function(sum, m) { return sum + m.debtAmount; }, 0);
+      // Công nợ ở hồ sơ phải nhất quán với số dư cộng dồn; không tạo thêm khoản thiếu
+      // chỉ vì tiền đã thu trước đó được ghi trên phiếu của tháng khác.
+      var totalDebt = Math.max(0,Number(debtInfo.totalDebt)||0);
       var displayReserve = mrvyFinanceSnapshot(s, calculationMonth).surplus;
       // Với học sinh NGHỈ, số nợ trên hồ sơ chỉ lấy từ ghi chú đã chốt.
       // Phần tính học phí học sinh đang học giữ nguyên hoàn toàn.
@@ -6409,7 +6452,7 @@ var editAttContext = { studentId: null, dateStr: null };
         
         // Tự động lấy tên động từ hệ thống và bổ sung tên lớp
         var dynamicName = student ? student.name : 'Không xác định';
-        var dynamicClass = student ? (student.className || student.grade || '') : '';
+        var dynamicClass = t.className || (student ? (student.className || student.grade || '') : '');
         
         if (isStudent) {
           var tCleanId = formatStudentId(t.studentId);
@@ -6419,7 +6462,7 @@ var editAttContext = { studentId: null, dateStr: null };
         }
 
         var matchGrade = filterGrade === 'ALL' || (student && student.grade === filterGrade);
-        var matchClass = filterClass === 'ALL' || (student && (student.className || student.grade) === filterClass);
+        var matchClass = filterClass === 'ALL' || (t.className || (student && (student.className || student.grade))) === filterClass;
         var matchSearch = !searchName || cleanName(dynamicName).includes(searchName) || (t.studentId && String(t.studentId).includes(searchName));
 
         var matchMonth = false;
@@ -6544,121 +6587,51 @@ var editAttContext = { studentId: null, dateStr: null };
       populateRateStudentSelect(inputVal);
     }
 
+    var mrvyPendingReceipt=null;
     function handleSaveTuition(e) {
       e.preventDefault();
-      var studentId = document.getElementById('feeStudentSelect') ? document.getElementById('feeStudentSelect').value : '';
-      
-      // Bóc tách toàn bộ dấu chấm để lấy đúng số nguyên dù người dùng có sửa tay
-      var rawAmt = document.getElementById('feeAmount') ? document.getElementById('feeAmount').value : '';
-      var amount = Number(String(rawAmt).replace(/\D/g, '')) || 0;
-      
-      var method = document.getElementById('feeMethod') ? document.getElementById('feeMethod').value : '';
-      var month = document.getElementById('feeMonth') ? document.getElementById('feeMonth').value : '';
-      var note = document.getElementById('feeNote') ? document.getElementById('feeNote').value : '';
-      
-      if (!studentId || amount <= 0) return showToast('Vui lòng chọn học sinh và nhập số tiền!', true);
-
-      var student = (getActiveStudents() || []).find(function(s) { return String(s.id).trim() === String(studentId).trim(); });
-      var studentName = student ? student.name : '';
-      var className = student ? (student.className || student.grade) : '';
-
-      if (method === 'Quỹ còn dư' && !note) {
-        note = 'Thanh toán bằng quỹ dư chuyển từ tháng trước';
+      var studentId=document.getElementById('feeStudentSelect')?.value||'';
+      var amount=Number(String(document.getElementById('feeAmount')?.value||'').replace(/\D/g,''))||0;
+      var method=document.getElementById('feeMethod')?.value||'';
+      var month=document.getElementById('feeMonth')?.value||'';
+      var note=document.getElementById('feeNote')?.value||'';
+      var student=(getActiveStudents()||[]).find(s=>String(s.id)===String(studentId));
+      if(!student || !month || !Number.isSafeInteger(amount) || amount<=0)return showToast('Chọn học sinh, tháng và số tiền hợp lệ.',true);
+      var payload={studentId:student.id,className:student.className||'',amount:amount,method:method,month:month,note:note};
+      var signature=JSON.stringify(payload);
+      if(!mrvyPendingReceipt || mrvyPendingReceipt.signature!==signature){
+        if(!window.crypto?.randomUUID)return showToast('Trình duyệt không hỗ trợ mã phiếu an toàn.',true);
+        mrvyPendingReceipt={signature:signature,requestId:window.crypto.randomUUID()};
       }
-
-      var payload = { 
-        studentId: studentId, 
-        className: className, 
-        amount: amount, 
-        method: method, 
-        month: month, 
-        note: note 
-      };
-
-      var btn = document.getElementById('btnSaveFee');
-      if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
-      }
-
-      function resetTuitionForm() {
-        if (document.getElementById('searchSelectStudentInput')) document.getElementById('searchSelectStudentInput').value = '';
-        if (document.getElementById('feeAmount')) document.getElementById('feeAmount').value = '';
-        if (document.getElementById('feeNote')) document.getElementById('feeNote').value = '';
-        if (document.getElementById('feeMethod')) document.getElementById('feeMethod').value = 'Tiền mặt';
-        
-        populateFeeStudentSelect('');
-        var feeSelect = document.getElementById('feeStudentSelect');
-        if (feeSelect) feeSelect.value = '';
-        
-        var balInfo = document.getElementById('studentBalanceInfo');
-        if (balInfo) balInfo.classList.add('hidden');
-        var quya = document.getElementById('mrvyReserveReceiptHint');
-        if (quya) { quya.classList.add('hidden'); quya.textContent = ''; }
-      }
-
-      function scrollToHistoryTable() {
-        var historyBox = document.getElementById('tuitionHistoryContainer');
-        if (historyBox) {
-          historyBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }
-
-      // =========================================================
-      // CẬP NHẬT GIAO DIỆN LẠC QUAN (OPTIMISTIC UI - SIÊU TỐC ĐỘ)
-      // =========================================================
-      var todayStr = new Date().toISOString().split('T')[0];
-      if (!appData.tuition) appData.tuition = [];
-      if (method !== 'Quỹ còn dư') appData.tuition.push({
-        date: todayStr,
-        studentName: studentName,
-        amount: amount,
-        method: method,
-        month: month,
-        className: className,
-        note: note,
-        studentId: studentId
-      });
-
-      if (method !== 'Quỹ còn dư') resetTuitionForm();
-      // CHỈ RENDER LẠI TAB HỌC PHÍ ĐỂ GIỮ NGUYÊN BỘ LỌC CỦA NGƯỜI DÙNG
-      renderTuitionAll(); 
-      showToast('Đang đồng bộ phiếu thu lên hệ thống...');
-      if (!mrvyFeePopupIsOpen()) setTimeout(scrollToHistoryTable, 150);
-
-      // =========================================================
-      // ĐỒNG BỘ NGẦM LÊN GOOGLE SHEET
-      // =========================================================
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run
-          .withSuccessHandler(function(data) {
-            if (data) {
-              appData = data;
-              if (method === 'Quỹ còn dư') resetTuitionForm();
-              renderTuitionAll(); // Cập nhật lại một lần nữa để khớp 100% dữ liệu server
-            }
-            if (btn) {
-              btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-receipt"></i> Nhập biên lai';
-            }
-            if (mrvyFeePopupIsOpen()) closeQuickFeePopup();
-            showToast(method === 'Quỹ còn dư' ? '✓ Đã tạo phiếu thu thanh toán bằng quỹ dư.' : '✓ Đã lưu phiếu thu thành công!');
-          })
-          .withFailureHandler(function(err) {
-            if (btn) {
-              btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-receipt"></i> Nhập biên lai';
-            }
-            showToast('Lỗi lưu biên lai: ' + (err.message || err), true);
-          })
-          .saveTuition(sessionStorage.getItem('sessionToken'), payload);
-      }
+      payload.requestId=mrvyPendingReceipt.requestId;
+      var btn=document.getElementById('btnSaveFee');
+      if(btn?.disabled)return;
+      if(btn){btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Đang xác nhận...';}
+      function done(){if(btn){btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-receipt"></i> Nhập biên lai';}}
+      google.script.run.withSuccessHandler(function(data){
+        done();
+        if(!data)return showToast('Máy chủ chưa trả dữ liệu xác nhận. Bấm lại phiếu cũ để kiểm tra.',true);
+        mrvyPendingReceipt=null;
+        appData=data.data||data;
+        renderTuitionAll();
+        renderTuitionHistoryTable();
+        if(document.getElementById('feeAmount'))document.getElementById('feeAmount').value='';
+        if(document.getElementById('feeNote'))document.getElementById('feeNote').value='';
+        if(document.getElementById('feeMethod'))document.getElementById('feeMethod').value='Tiền mặt';
+        if(typeof mrvyFeePopupIsOpen==='function' && mrvyFeePopupIsOpen())closeQuickFeePopup();
+        showToast('Đã xác nhận lưu một phiếu thu trên Supabase.');
+      }).withFailureHandler(function(err){
+        done();
+        showToast('Chưa xác nhận được phiếu thu: '+(err?.message||err)+'. Không tạo phiếu mới; kiểm tra lịch sử hoặc bấm lại với cùng thông tin.',true);
+      }).saveTuition(sessionStorage.getItem('sessionToken'),payload);
     }
 
     function openEditStudentModal(id) {
       var s = (getActiveStudents() || []).find(function(item) { return item.id === id; });
       if (!s) return;
       document.getElementById('editStuId').value = s.id;
+      document.getElementById('editStuId').dataset.oldClass=s.className||'';
+      document.getElementById('editStuId').dataset.oldGrade=s.grade||'';
       document.getElementById('editStuName').value = s.name;
       document.getElementById('editStuGrade').value = s.grade || 'Khối 6';
       updateEditClassDropdown();
@@ -6689,6 +6662,8 @@ var editAttContext = { studentId: null, dateStr: null };
   
   var payload = {
     id: document.getElementById('editStuId').value,
+    expectedClass:document.getElementById('editStuId').dataset.oldClass||'',
+    expectedGrade:document.getElementById('editStuId').dataset.oldGrade||'',
     name: document.getElementById('editStuName').value.trim(),
     grade: document.getElementById('editStuGrade').value,
     className: document.getElementById('editStuClass').value,
@@ -7370,160 +7345,52 @@ var editAttContext = { studentId: null, dateStr: null };
 
     function closeSetRateModal() { document.getElementById('setRateModal').classList.add('hidden'); }
 
-    function handleSaveClassRate(e) {
+    function mrvySaveRateBatch(type,keys,month,amount,button,onDone){
+      if(!Array.isArray(keys)||!keys.length)return showToast('Không có học sinh hoặc lớp để lưu học phí.',true);
+      if(button?.disabled)return;
+      if(button)button.disabled=true;
+      google.script.run.withSuccessHandler(function(data){
+        if(button)button.disabled=false;
+        if(!data)return showToast('Không nhận được xác nhận từ Supabase.',true);
+        appData=data.data||data;
+        if(typeof renderAllViews==='function')renderAllViews();
+        if(typeof onDone==='function')onDone();
+        showToast('Đã lưu học phí và nhật ký thay đổi.');
+      }).withFailureHandler(function(err){
+        if(button)button.disabled=false;
+        showToast('Không thay đổi dữ liệu học phí: '+(err?.message||err),true);
+      }).saveCustomTuitionRatesBatch(sessionStorage.getItem('sessionToken'),type,keys,month,amount);
+    }
+    function handleSaveClassRate(e){
       e.preventDefault();
-      var className = document.getElementById('rateClassSelect') ? document.getElementById('rateClassSelect').value : '';
-      var month = document.getElementById('rateClassMonth') ? document.getElementById('rateClassMonth').value : '';
-      var rawAmountVal = document.getElementById('rateClassAmount') ? document.getElementById('rateClassAmount').value : '';
-      var amount = Number(String(rawAmountVal).replace(/\D/g, '')) || 0;
-
-      if (!className || !month || amount <= 0) return showToast('Vui lòng nhập đầy đủ thông tin!', true);
-
-      // LOGIC MỚI: TÌM VÀ GHI ĐÈ TRÊN GIAO DIỆN
-      var existingIdx = appData.customRates.findIndex(function(r) { return r.type === 'CLASS' && r.key === className && r.month === month; });
-      if (existingIdx >= 0) { appData.customRates[existingIdx].amount = amount; } 
-      else { appData.customRates.push({ type: 'CLASS', key: className, month: month, amount: amount }); }
-
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run.withSuccessHandler(function(data) {
-          closeSetRateModal();
-          if (data) appData = data;
-          renderAllViews();
-          showToast('Đã lưu học phí cho lớp ' + className + '!');
-        }).saveCustomTuitionRate(sessionStorage.getItem('sessionToken'), 'CLASS', className, month, amount);
-      }
+      var cl=document.getElementById('rateClassSelect')?.value||'';
+      var month=document.getElementById('rateClassMonth')?.value||'';
+      var amount=Number(String(document.getElementById('rateClassAmount')?.value||'').replace(/\D/g,''))||0;
+      if(!cl||!month||amount<=0)return showToast('Vui lòng chọn lớp, tháng và học phí.',true);
+      mrvySaveRateBatch('CLASS',[cl],month,amount,e.target.querySelector('button[type="submit"]'),closeSetRateModal);
+    }
+    function handleSaveGradeRate(e){
+      e.preventDefault();
+      var grade=document.getElementById('rateGradeSelect')?.value||'';
+      var month=document.getElementById('rateGradeMonth')?.value||'';
+      var amount=Number(String(document.getElementById('rateGradeAmount')?.value||'').replace(/\D/g,''))||0;
+      if(amount>0&&amount<10000)amount*=1000;
+      if(!grade||!month||amount<=0)return showToast('Vui lòng chọn khối, tháng và học phí.',true);
+      mrvySaveRateBatch('GRADE',[grade],month,amount,e.target.querySelector('button[type="submit"]'),closeSetRateModal);
+    }
+    function handleSaveStudentRate(e){
+      e.preventDefault();
+      var id=document.getElementById('rateStudentSelect')?.value||'';
+      var month=document.getElementById('rateStudentMonth')?.value||'';
+      var amount=Number(String(document.getElementById('rateStudentAmount')?.value||'').replace(/\D/g,''))||0;
+      var student=(getActiveStudents()||[]).find(s=>String(s.id)===String(id));
+      if(!student||!month||amount<0)return showToast('Chọn học sinh, tháng và mức học phí hợp lệ.',true);
+      var whole=Boolean(document.getElementById('applyRateToWholeClass')?.checked);
+      var keys=whole?(getActiveStudents()||[]).filter(s=>s.className===student.className).map(s=>s.id):[student.id];
+      if(whole && !confirm('Đặt học phí riêng '+formatMoney(amount)+' đ cho '+keys.length+' học sinh trong '+month+'? Thao tác sẽ ghi cùng một giao dịch.'))return;
+      mrvySaveRateBatch('STUDENT',keys,month,amount,document.getElementById('btnSubmitStudentRate'),closeSetRateModal);
     }
 
-
-function handleSaveGradeRate(e) {
-      e.preventDefault();
-      var grade = document.getElementById('rateGradeSelect') ? document.getElementById('rateGradeSelect').value : '';
-      var month = document.getElementById('rateGradeMonth') ? document.getElementById('rateGradeMonth').value : '';
-      
-      var rawAmountVal = document.getElementById('rateGradeAmount') ? document.getElementById('rateGradeAmount').value : '';
-      var amount = Number(String(rawAmountVal).replace(/\D/g, '')) || 0;
-
-      if (amount > 0 && amount < 10000) {
-        amount = amount * 1000;
-      }
-
-      if (!grade || !month || amount <= 0) return showToast('Vui lòng nhập đầy đủ thông tin!', true);
-
-      var existingIdx = appData.customRates.findIndex(function(r) { 
-        return r.type === 'GRADE' && r.key === grade && r.month === month; 
-      });
-      
-      if (existingIdx >= 0) { 
-        appData.customRates[existingIdx].amount = amount; 
-      } else { 
-        appData.customRates.push({ type: 'GRADE', key: grade, month: month, amount: amount }); 
-      }
-
-      // Cập nhật hiển thị ngay lập tức cho cả 3 bảng (Học sinh, Học phí, Điểm danh)
-      closeSetRateModal();
-      if (typeof renderStudentsTable === 'function') renderStudentsTable();
-      if (typeof renderTuitionAll === 'function') renderTuitionAll();
-      if (typeof renderAttendanceOverviewClass === 'function') renderAttendanceOverviewClass();
-
-      var btn = e.target.querySelector('button[type="submit"]');
-      var originalText = btn ? btn.innerHTML : 'Lưu Học Phí Khối';
-      if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
-
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run.withSuccessHandler(function(data) {
-          if (btn) btn.innerHTML = originalText;
-          if (data) appData = data;
-          
-          if (typeof renderStudentsTable === 'function') renderStudentsTable();
-          if (typeof renderTuitionAll === 'function') renderTuitionAll();
-          if (typeof renderAttendanceOverviewClass === 'function') renderAttendanceOverviewClass();
-          
-          showToast('Đã lưu học phí cho ' + grade + '!');
-        }).saveCustomTuitionRate(sessionStorage.getItem('sessionToken'), 'GRADE', grade, month, amount);
-      }
-    }
-
-
-    function handleSaveStudentRate(e) {
-      e.preventDefault();
-      var id = document.getElementById('rateStudentSelect') ? document.getElementById('rateStudentSelect').value : '';
-      var month = document.getElementById('rateStudentMonth') ? document.getElementById('rateStudentMonth').value : '';
-      
-      var rawAmountVal = document.getElementById('rateStudentAmount') ? document.getElementById('rateStudentAmount').value : '';
-      var amount = Number(String(rawAmountVal).replace(/\D/g, '')) || 0;
-      
-      var isApplyWholeClass = document.getElementById('applyRateToWholeClass') && document.getElementById('applyRateToWholeClass').checked;
-
-      var student = (getActiveStudents() || []).find(function(s) { return String(s.id) === String(id); });
-      if (!student || !month || amount < 0) return showToast('Vui lòng chọn học sinh và tháng!', true);
-
-      // Lưu lại trạng thái bộ lọc đang xem để không bị mất trang
-      var curGrade = document.getElementById('overviewGradeFilter') ? document.getElementById('overviewGradeFilter').value : 'NONE';
-      var curClass = document.getElementById('overviewClassFilter') ? document.getElementById('overviewClassFilter').value : 'ALL';
-      var curMonth = document.getElementById('overviewMonthFilter') ? document.getElementById('overviewMonthFilter').value : getCurrentMonthStr();
-      var curSearch = document.getElementById('overviewSearch') ? document.getElementById('overviewSearch').value : '';
-
-      var studentsToUpdate = [student];
-      if (isApplyWholeClass) {
-        var targetClassName = student.className || student.grade;
-        studentsToUpdate = (getActiveStudents() || []).filter(function(s) {
-          return (s.className || s.grade) === targetClassName;
-        });
-      }
-
-      studentsToUpdate.forEach(function(stu) {
-        var existingIdx = appData.customRates.findIndex(function(r) { 
-          return r.type === 'STUDENT' && formatStudentId(r.key) === formatStudentId(stu.id) && isSameMonth(r.month, month); 
-        });
-        
-        if (existingIdx >= 0) { 
-          appData.customRates[existingIdx].amount = amount; 
-        } else { 
-          appData.customRates.push({ type: 'STUDENT', key: stu.id, month: month, amount: amount }); 
-        }
-      });
-
-      var btn = document.getElementById('btnSubmitStudentRate');
-      if (btn) btn.innerText = 'Đang lưu...';
-
-      function restoreAndRefresh() {
-        if (btn) btn.innerText = 'Lưu Học Phí';
-        closeSetRateModal();
-        
-        // Khôi phục đúng bộ lọc đang chọn
-        if (document.getElementById('overviewGradeFilter')) document.getElementById('overviewGradeFilter').value = curGrade;
-        if (document.getElementById('overviewClassFilter')) document.getElementById('overviewClassFilter').value = curClass;
-        if (document.getElementById('overviewMonthFilter')) document.getElementById('overviewMonthFilter').value = curMonth;
-        if (document.getElementById('overviewSearch')) document.getElementById('overviewSearch').value = curSearch;
-
-        // VẼ LẠI CẢ BẢNG HỌC SINH BÊN NGOÀI + BẢNG ĐIỂM DANH + BẢNG HỌC PHÍ
-        if (typeof renderStudentsTable === 'function') renderStudentsTable();
-        renderAttendanceOverviewClass();
-        renderTuitionAll();
-      }
-
-      // 1. Vẽ lại giao diện NGAY LẬP TỨC khi vừa bấm nút Lưu (không cần đợi mạng)
-      restoreAndRefresh();
-
-      // 2. Đồng bộ ngầm lên Server và vẽ lại lần nữa khi Server trả dữ liệu chuẩn về
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        var completed = 0;
-        studentsToUpdate.forEach(function(stu) {
-          google.script.run.withSuccessHandler(function(data) {
-            completed++;
-            if (completed === studentsToUpdate.length) {
-              if (data) appData = data;
-              restoreAndRefresh();
-              showToast(isApplyWholeClass ? ('Đã lưu học phí cho cả lớp (' + studentsToUpdate.length + ' em)!') : 'Đã lưu học phí riêng!');
-            }
-          }).saveCustomTuitionRate(sessionStorage.getItem('sessionToken'), 'STUDENT', stu.id, month, amount);
-        });
-      } else {
-        showToast(isApplyWholeClass ? ('Đã lưu học phí cho cả lớp (' + studentsToUpdate.length + ' em)!') : 'Đã lưu học phí riêng!');
-      }
-    }
-
-  
 function exportTuitionExcel() {
   // Lấy các giá trị từ BỘ LỌC PHÍA TRÊN
   var selectedMonthStr = document.getElementById('feeOverviewMonth') ? document.getElementById('feeOverviewMonth').value : getCurrentMonthStr();
@@ -11120,7 +10987,7 @@ function applyGuestStudentLock() {
           }
           showToast('Lỗi cập nhật: ' + err.message, true);
         })
-        .updateStudent(sessionStorage.getItem('sessionToken'), payload);
+        .updateStudent(sessionStorage.getItem('sessionToken'), Object.assign(payload,{expectedClass:(appData.students||[]).find(x=>x.id===payload.id)?.className||'',expectedGrade:(appData.students||[]).find(x=>x.id===payload.id)?.grade||''}));
     }
 
     // Gắn toàn bộ thao tác bấm vào tên học sinh ở Tab Học sinh & Tab Điểm danh sang mở khung Hồ sơ 4 mục
