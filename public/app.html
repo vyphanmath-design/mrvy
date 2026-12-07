@@ -6071,6 +6071,11 @@ var editAttContext = { studentId: null, dateStr: null };
           '</div>' +
           '<div class="space-y-3">' + attHistoryHtml + '</div>' +
         '</div>' +
+        '<div class="independent-sec3-score-box" data-stuid="' + cleanStuId + '">' +
+          (typeof window.__mrvyRenderStudentScoreCard === 'function'
+            ? window.__mrvyRenderStudentScoreCard(cleanStuId, s.name, s.className || s.grade, isGuest ? 4 : 5)
+            : '') +
+        '</div>' +
       '</div>';
     }
 
@@ -12384,6 +12389,8 @@ function applyGuestStudentLock() {
     var cId = padId3(stuId);
     var list = [];
     var d = window.appData || {};
+    var viewerRole = (typeof currentUser !== 'undefined' && currentUser) ? String(currentUser.role || '').toUpperCase() : '';
+    var isStaffViewer = (viewerRole === 'ADMIN' || viewerRole === 'ASSISTANT');
 
     var rawArrays = [
       d.examScores, d.diemKiemTra, d.scores, d.tests, d.exams,
@@ -12400,6 +12407,7 @@ function applyGuestStudentLock() {
       if (!Array.isArray(arr)) return;
       arr.forEach(function(item) {
         if (!item || typeof item !== 'object') return;
+        if (!isStaffViewer && item.published === false) return;
 
         var rowStuId = item.studentId || item.ma_hs || item.student_id || item.maHS || item.id_hs || item.code || '';
         var hasScoreField = (item.score !== undefined || item.diem !== undefined || item.so_diem !== undefined || item.point !== undefined);
@@ -12451,7 +12459,7 @@ function applyGuestStudentLock() {
   }
 
   // 2. Tạo HTML cho Mục 3: Kết quả điểm kiểm tra cá nhân (Chỉ hiển thị xem, không click chuyển tab)
-  function createSection3ScoreCardHtml(stuId, stuName, stuClass) {
+  function createSection3ScoreCardHtml(stuId, stuName, stuClass, sectionNo) {
     // Không lộ ghi chú tự do của bài kiểm tra trên giao diện STUDENT/GUEST.
     var viewerRole = (typeof currentUser !== 'undefined' && currentUser) ? String(currentUser.role || '').toUpperCase() : '';
     var hideViewerNotes = (viewerRole === 'STUDENT' || viewerRole === 'GUEST');
@@ -12529,7 +12537,7 @@ function applyGuestStudentLock() {
       '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;margin-bottom:8px;">' +
         '<div style="font-size:12px;font-weight:900;color:#0f172a;text-transform:uppercase;display:flex;align-items:center;gap:6px;">' +
           '<i class="fa-solid fa-graduation-cap" style="color:#4f46e5;"></i>' +
-          '<span>5. KẾT QUẢ ĐIỂM KIỂM TRA (' + scores.length + ' BÀI)</span>' +
+          '<span>' + (sectionNo || 5) + '. KẾT QUẢ ĐIỂM KIỂM TRA (' + scores.length + ' BÀI)</span>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:8px;">' +
           (validNums.length > 0
@@ -12540,6 +12548,8 @@ function applyGuestStudentLock() {
       bodyHtml +
     '</div>';
   }
+
+  window.__mrvyRenderStudentScoreCard = createSection3ScoreCardHtml;
 
   // 3. Vô hiệu hóa hoàn toàn thao tác click chuyển tab
   window.__openStudentScoreTab = function() {};
