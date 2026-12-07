@@ -479,7 +479,7 @@
       </div>
 
       <!-- Mở vòng quay phần thưởng từ thanh công cụ trên cùng -->
-      <button type="button" onclick="openLuckyWheelModal(null, 'prizes')" title="Vòng quay may mắn: chọn học sinh &amp; quay phần thưởng" class="w-7 h-7 sm:w-8 sm:h-8 bg-purple-700 hover:bg-purple-800 text-amber-300 rounded-lg transition border border-purple-500 text-xs flex items-center justify-center flex-shrink-0">
+      <button type="button" id="headerLuckyWheelBtn" onclick="openLuckyWheelModal(null, 'prizes')" title="Vòng quay may mắn: chọn học sinh &amp; quay phần thưởng" class="w-7 h-7 sm:w-8 sm:h-8 bg-purple-700 hover:bg-purple-800 text-amber-300 rounded-lg transition border border-purple-500 text-xs flex items-center justify-center flex-shrink-0">
         <i class="fa-solid fa-dharmachakra"></i>
       </button>
 
@@ -2196,6 +2196,8 @@
       if (btnChangePass) {
         btnChangePass.style.display = isGuest ? 'none' : 'flex';
       }
+      var headerLuckyWheelBtn = document.getElementById('headerLuckyWheelBtn');
+      if (headerLuckyWheelBtn) headerLuckyWheelBtn.style.display = isGuest ? 'none' : '';
 
 // 4. Nhãn menu: Tab dưới luôn là "Điểm và bài tập", Tab trên phân biệt "Thông tin chung" (Phụ huynh) và "Điểm danh" (Admin/Trợ giảng)
       var label = document.getElementById('navTabHosoLabel');
@@ -5686,6 +5688,9 @@ var editAttContext = { studentId: null, dateStr: null };
     }
 
     function renderGuestFullStudentProfile(s, selectedMonth) {
+      if (currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST') {
+        return '<div class="bg-white rounded-2xl border p-6 text-center text-slate-600 font-semibold">Đăng nhập tài khoản học sinh để xem hồ sơ chi tiết.</div>';
+      }
       // STUDENT/GUEST: không hiển thị ghi chú tự do trong hồ sơ; dữ liệu gốc giữ nguyên cho Admin.
       var profileViewerRole = currentUser ? String(currentUser.role || '').toUpperCase() : '';
       var hideViewerNotes = (profileViewerRole === 'STUDENT' || profileViewerRole === 'GUEST');
@@ -6034,10 +6039,10 @@ var editAttContext = { studentId: null, dateStr: null };
               '<i class="fa-solid fa-clock-rotate-left text-amber-500"></i> 3. Lịch Sử Các Lần Đóng Tiền (' + allStudentTuition.length + ' lần)' +
             '</h3>' +
           '</div>' +
-          '<div class="overflow-x-auto border rounded-xl">' +
+          '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:160px;overscroll-behavior:contain;">' +
             '<table class="w-full text-left border-collapse text-xs">' +
               '<thead>' +
-                '<tr class="bg-slate-100 text-slate-600 uppercase font-bold">' +
+                '<tr class="bg-slate-100 text-slate-600 uppercase font-bold sticky top-0 z-10">' +
                   '<th class="p-2.5 text-center w-10">STT</th>' +
                   '<th class="p-2.5">Ngày Đóng</th>' +
                   '<th class="p-2.5">Đóng Cho Tháng</th>' +
@@ -6096,21 +6101,7 @@ var editAttContext = { studentId: null, dateStr: null };
       }
 
       if (isGuest) {
-        if (typeof applyGuestStudentLock === 'function') applyGuestStudentLock();
-        var targetGuestId = selectedGuestStudentId || sessionStorage.getItem('lockedGuestStuId');
-        if (targetGuestId) {
-          var lockedStu = (getActiveStudents() || []).find(function(s) {
-            return formatStudentId(s.id) === formatStudentId(targetGuestId);
-          });
-          if (lockedStu) {
-            selectedGuestStudentId = formatStudentId(lockedStu.id);
-            if (typeof applyGuestStudentLock === 'function') applyGuestStudentLock();
-            container.innerHTML = renderGuestFullStudentProfile(lockedStu, selectedMonth);
-            return;
-          }
-        }
-        // Nếu vào quyền Guest mà chưa chọn học sinh ở ngoài khung đăng nhập -> Mở lại khung đăng nhập ngay
-        document.getElementById('loginScreen').classList.remove('hidden');
+        container.innerHTML = '<div class="bg-white p-7 rounded-2xl border border-slate-200 text-center text-slate-600 font-semibold">Thông tin hồ sơ học sinh chỉ hiển thị khi đăng nhập tài khoản học sinh.</div>';
         return;
       }
 
@@ -8867,9 +8858,10 @@ function exportTuitionExcel() {
               '<button type="button" onclick="openSeatingArrangementModal(\'' + dStr + '\')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">' +
                 '<i class="fa-solid fa-chair"></i> Xếp chỗ kiểm tra' +
               '</button>' +
-              '<button type="button" onclick="openLuckyWheelModal(\'' + dStr + '\')" class="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">' +
-                '<i class="fa-solid fa-dharmachakra"></i> Vòng quay may mắn' +
-              '</button>' +
+              ((currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST') ? '' :
+                '<button type="button" onclick="openLuckyWheelModal(\'' + dStr + '\')" class="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">' +
+                  '<i class="fa-solid fa-dharmachakra"></i> Vòng quay may mắn' +
+                '</button>') +
               '<span class="bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1 rounded-full">' + totalText + '</span>' +
             '</div>' +
           '</div>' +
@@ -10720,6 +10712,16 @@ function applyGuestStudentLock() {
         return;
       }
 
+      // GUEST không có quyền xem hồ sơ; không hiển thị ô tra cứu hồ sơ cá nhân.
+      if (isGuest) {
+        if (filterTopBar) filterTopBar.style.display = 'none';
+        if (guideBanner) guideBanner.style.display = 'none';
+        if (navSidebar) navSidebar.style.display = '';
+        if (navBtnDiemDanh) navBtnDiemDanh.style.display = '';
+        if (navBtnHoSo) navBtnHoSo.style.display = '';
+        return;
+      }
+
       // Kiểm tra xem Phụ huynh đã chọn học sinh hợp lệ chưa
       var stu = null;
       if (isStudent) {
@@ -10904,6 +10906,7 @@ function applyGuestStudentLock() {
     // =========================================================
     function openFullStudentProfileStaff(studentId) {
       var role = currentUser ? String(currentUser.role || '').toUpperCase() : '';
+      if (role === 'GUEST') return;
       var isStaff = (role === 'ADMIN' || role === 'ASSISTANT');
       var cleanTargetId = formatStudentId(studentId);
 
@@ -12493,7 +12496,7 @@ function applyGuestStudentLock() {
           'Chưa có điểm bài kiểm tra nào của học sinh này.' +
         '</div>';
     } else {
-      bodyHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;">' +
+      bodyHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:6px;">' +
         scores.map(function(sc) {
           var isV = String(sc.score).toLowerCase() === 'v';
           var num = parseFloat(String(sc.score).replace(',', '.'));
@@ -12506,15 +12509,15 @@ function applyGuestStudentLock() {
             else pillStyle = 'background:#fff1f2;color:#e11d48;border:1px solid #fecdd3;';
           }
 
-          return '<div style="padding:10px 14px;border-radius:14px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
-            '<div>' +
-              '<div style="font-weight:900;color:#0f172a;font-size:13px;text-transform:uppercase;">' + sc.testName + '</div>' +
-              '<div style="font-size:11px;color:#64748b;margin-top:2px;">' +
+          return '<div style="padding:7px 9px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0;">' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div style="font-weight:800;color:#0f172a;font-size:11px;text-transform:uppercase;line-height:1.25;overflow-wrap:anywhere;">' + sc.testName + '</div>' +
+              '<div style="font-size:10px;color:#64748b;margin-top:1px;line-height:1.2;">' +
                 (sc.term ? (sc.term + (sc.date ? ' · ' : '')) : '') + (sc.date || '') +
                 (!hideViewerNotes && sc.note ? (' · <i style="color:#475569;">' + sc.note + '</i>') : '') +
               '</div>' +
             '</div>' +
-            '<div style="padding:4px 12px;border-radius:10px;font-weight:900;font-size:14px;' + pillStyle + '">' +
+            '<div style="padding:3px 7px;border-radius:9px;font-weight:900;font-size:12px;flex-shrink:0;' + pillStyle + '">' +
               (isV ? 'Vắng' : sc.score) +
             '</div>' +
           '</div>';
@@ -12522,11 +12525,11 @@ function applyGuestStudentLock() {
       '</div>';
     }
 
-    return '<div style="background:#ffffff;padding:20px 24px;border-radius:24px;border:1px solid #e2e8f0;box-shadow:0 1px 2px rgba(0,0,0,0.03);margin-bottom:20px;">' +
-      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #f1f5f9;padding-bottom:12px;margin-bottom:14px;">' +
-        '<div style="font-size:14px;font-weight:900;color:#0f172a;text-transform:uppercase;display:flex;align-items:center;gap:8px;">' +
+    return '<div style="background:#ffffff;padding:12px 14px;border-radius:20px;border:1px solid #e2e8f0;box-shadow:0 1px 2px rgba(0,0,0,0.03);margin-top:6px;">' +
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;margin-bottom:8px;">' +
+        '<div style="font-size:12px;font-weight:900;color:#0f172a;text-transform:uppercase;display:flex;align-items:center;gap:6px;">' +
           '<i class="fa-solid fa-graduation-cap" style="color:#4f46e5;"></i>' +
-          '<span>3. KẾT QUẢ ĐIỂM KIỂM TRA CÁ NHÂN (' + scores.length + ' BÀI)</span>' +
+          '<span>5. KẾT QUẢ ĐIỂM KIỂM TRA (' + scores.length + ' BÀI)</span>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:8px;">' +
           (validNums.length > 0
@@ -12726,7 +12729,7 @@ function applyGuestStudentLock() {
 
   // 5. Quét & chèn: Chỉ giữ 1 nút Xuất PDF Hồ sơ ở thanh trên cùng, giữ nguyên bố cục khung Mục 1
   function scanAndInjectProfileEnhancements() {
-    var allElements = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, div, span, p'));
+    var allElements = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5'));
 
     var sec2Titles = allElements.filter(function(el) {
       if (el.querySelectorAll('div, table').length > 0) return false;
@@ -12795,32 +12798,29 @@ function applyGuestStudentLock() {
         };
       }
 
-      // B. CHÈN KHUNG "3. KẾT QUẢ ĐIỂM KIỂM TRA CÁ NHÂN" NGAY BÊN DƯỚI CARD MỤC 2
+      // B. Đặt điểm kiểm tra ở cuối hồ sơ, sau mục 4 Điểm danh.
       var existingSec3 = profileContainer.querySelector('.independent-sec3-score-box');
       if (!existingSec3 || existingSec3.getAttribute('data-stuid') !== stuId) {
         if (existingSec3) existingSec3.remove();
-        var sec3Wrapper = document.createElement('div');
-        sec3Wrapper.className = 'independent-sec3-score-box';
-        sec3Wrapper.setAttribute('data-stuid', stuId);
-        sec3Wrapper.innerHTML = createSection3ScoreCardHtml(stuId, stuName, stuClass);
-
-        if (sec2Card.nextSibling) {
-          profileContainer.insertBefore(sec3Wrapper, sec2Card.nextSibling);
-        } else {
-          profileContainer.appendChild(sec3Wrapper);
-        }
+        var scoreWrapper = document.createElement('div');
+        scoreWrapper.className = 'independent-sec3-score-box';
+        scoreWrapper.setAttribute('data-stuid', stuId);
+        scoreWrapper.innerHTML = createSection3ScoreCardHtml(stuId, stuName, stuClass);
+        profileContainer.appendChild(scoreWrapper);
+      } else if (profileContainer.lastElementChild !== existingSec3) {
+        profileContainer.appendChild(existingSec3);
       }
-
-      // C. ĐỔI SỐ THỨ TỰ MỤC 3 -> 4 (LỊCH SỬ ĐÓNG TIỀN) VÀ MỤC 4 -> 5 (CHI TIẾT ĐIỂM DANH)
-      Array.from(profileContainer.querySelectorAll('h1, h2, h3, h4, div, span')).forEach(function(el) {
-        if (el.querySelectorAll('div, table').length > 0) return;
-        var rawHtml = el.innerHTML || '';
-        if (/3\.\s*LỊCH SỬ/i.test(rawHtml)) {
-          el.innerHTML = rawHtml.replace(/3\.\s*(LỊCH SỬ)/i, '4. $1');
-        } else if (/4\.\s*CHI TIẾT ĐIỂM DANH/i.test(rawHtml)) {
-          el.innerHTML = rawHtml.replace(/4\.\s*(CHI TIẾT ĐIỂM DANH)/i, '5. $1');
-        }
-      });
+    });
+    document.querySelectorAll('.mrvy-profile-receipts-scroll').forEach(function(box) {
+      var table = box.querySelector('table');
+      if (!table || !table.tHead || !table.tBodies.length) return;
+      var rows = table.tBodies[0].rows;
+      if (!rows.length) return;
+      var h = Math.ceil(table.tHead.getBoundingClientRect().height);
+      for (var i = 0; i < Math.min(2, rows.length); i++) h += Math.ceil(rows[i].getBoundingClientRect().height);
+      h += 3;
+      var px = h + 'px';
+      if (h > 3 && box.style.maxHeight !== px) box.style.maxHeight = px;
     });
   }
 
@@ -13487,6 +13487,7 @@ function applyGuestStudentLock() {
   // 2. VÒNG QUAY 2 CHẾ ĐỘ: CHỌN HỌC SINH HOẶC QUAY PHẦN THƯỞNG.
   // Phần thưởng được đồng bộ lên Supabase (bảng lich_day, key_type WHEEL_PRIZES).
   window.openLuckyWheelModal = window.openLuckyWheelModalForDate = function(dStr, initialMode) {
+    if (typeof currentUser !== 'undefined' && currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST') return;
     var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Ho_Chi_Minh'}).format(new Date());
     dStr = typeof dStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dStr) ? dStr : today;
     var list = window.getPresentStudentsForOverviewDate(dStr) || [];
