@@ -5718,23 +5718,54 @@ var editAttContext = { studentId: null, dateStr: null };
       });
       return chosen;
     }
-    function mrvyFinanceReceiptBreakdown(student, receipt, receiptIndex) {
-      var ledger = mrvyFinanceReceiptLedger(student, receiptIndex);
-      if (!ledger || !ledger.allocations.length) return '';
-      var pieces = ledger.allocations.filter(function(a) { return a.amount > 0; }).map(function(a) {
-        var y = Math.floor((a.key-1)/12), m = a.key-y*12;
-        var label = 'T' + m + ': ' + formatMoney(a.amount) + ' đ';
-        if (a.fee > 0) {
-          var remaining = Math.max(0,a.fee-a.paidAfter);
-          if (remaining) label += ' · Thiếu ' + formatMoney(remaining) + ' đ';
-          else if (a.paidAfter > a.fee) label += ' · Dư ' + formatMoney(a.paidAfter-a.fee) + ' đ';
-          else label += ' · Đã đủ';
-          if (a.paidAfter !== a.amount) label += ' (lũy kế ' + formatMoney(a.paidAfter) + ' đ)';
-        }
-        return label;
+    // Chỉ trình bày dữ liệu chứng từ đã lưu, không suy diễn "đã đủ" từ biểu phí hiện tại.
+    function mrvyReceiptStoredDetails(receipt) {
+      var keys = Array.from(new Set(mrvyFinanceReceiptMonthKeys(receipt && receipt.month)))
+        .sort(function(a,b) { return a-b; });
+      var monthLabels = keys.map(function(key) {
+        var year = Math.floor((key - 1) / 12), month = key - year * 12;
+        return 'Tháng ' + month + '/' + year;
       });
-      if (ledger.method === 'Quỹ còn dư') pieces.push('Thanh toán bằng quỹ dư');
-      return pieces.join(' | ');
+      if (!monthLabels.length && receipt && String(receipt.month || '').trim()) {
+        monthLabels = [String(receipt.month).trim()];
+      }
+      var expectedTotal = Math.max(0, Number(receipt && receipt.amount) || 0);
+      var byKey = Object.create(null), matched = [], match;
+      var note = String(receipt && receipt.note || '');
+      var pattern = /Tháng\s*(\d{1,2})\s*\/\s*(\d{4})\s*[:：]\s*([\d.,\s]+?)\s*(?:đ|VND)(?=\s|$|[|;,])/gi;
+      while ((match = pattern.exec(note)) !== null) {
+        var key = mrvyFinanceMonthKey('Tháng ' + match[1] + '/' + match[2]);
+        var amount = Number(match[3].replace(/\D/g, ''));
+        if (key && Number.isSafeInteger(amount) && amount >= 0) {
+          byKey[key] = (byKey[key] || 0) + amount;
+          matched.push(key);
+        }
+      }
+      var totalSplit = keys.reduce(function(sum, key) { return sum + (byKey[key] || 0); }, 0);
+      var exact = matched.length > 0 && keys.length > 0 &&
+        matched.every(function(key) { return keys.indexOf(key) !== -1; }) &&
+        totalSplit === expectedTotal;
+      var splits = exact ? keys.filter(function(key) { return byKey[key] > 0; }).map(function(key) {
+        var year = Math.floor((key - 1) / 12), month = key - year * 12;
+        return {month:'Tháng ' + month + '/' + year, amount:byKey[key]};
+      }) : [];
+      return {months:monthLabels, splits:splits, hasExactSplit:exact};
+    }
+    function mrvyReceiptHtmlEscape(value) {
+      return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function mrvyFinanceReceiptBreakdown(student, receipt, receiptIndex) {
+      if (!receipt) return '';
+      var stored = mrvyReceiptStoredDetails(receipt);
+      var text = stored.hasExactSplit
+        ? stored.splits.map(function(item) { return item.month + ': ' + formatMoney(item.amount) + ' đ'; }).join(' | ')
+        : stored.months.join(', ');
+      if (receipt.method === 'Quỹ còn dư') {
+        text += (text ? ' | ' : '') + 'Bù bằng quỹ dư (không phải tiền nộp mới)';
+      }
+      return text;
     }
 
     function renderGuestFullStudentProfile(s, selectedMonth) {
@@ -5843,6 +5874,13 @@ var editAttContext = { studentId: null, dateStr: null };
         attByMonth[mLabel].push(a);
       });
 
+      var currentMonthDebt = isSameMonth(calculationMonth, getCurrentMonthStr())
+        ? debtInfo : getStudentDebtDetails(s, getCurrentMonthStr());
+      var profileDebtByMonth = Object.create(null);
+      (currentMonthDebt.debtMonths || []).forEach(function(item) {
+        var key = mrvyFinanceMonthKey(item.month);
+        if (key) profileDebtByMonth[key] = Math.max(0, Number(item.debtAmount) || 0);
+      });
       var attHistoryHtml = '';
       if (monthOrder.length === 0) {
         attHistoryHtml = '<div class="p-6 text-center text-slate-400 text-xs italic bg-slate-50 rounded-xl border border-dashed">Chưa có dữ liệu điểm danh</div>';
@@ -5889,24 +5927,34 @@ var editAttContext = { studentId: null, dateStr: null };
             '</div>';
           }).join('');
 
-          var monthFee = getStudentExpectedRateByMonth(s, mLabel);
-          var paidInThisMonth = getStudentPaidTotalByMonth(s.id, s.name, mLabel);
-          var isMonthPaid = (monthFee > 0 && paidInThisMonth >= monthFee) || (monthFee === 0 && paidInThisMonth > 0);
-
-          var borderStyleClass = isMonthPaid
-            ? 'border-2 border-emerald-500 bg-emerald-50/20'
-            : 'border-2 border-red-400 bg-red-50/20';
+          var monthRateItems = getStudentExpectedRateItemsByMonth(s, mLabel);
+          var monthFee = monthRateItems.reduce(function(sum, item) { return sum + (Number(item.amount) || 0); }, 0);
+          var monthKey = mrvyFinanceMonthKey(mLabel);
+          var monthDebt = Math.max(0, profileDebtByMonth[monthKey] || 0);
+          var feeZero = monthFee === 0 && monthRateItems.length > 0;
+          var noConfiguredFee = monthFee === 0 && monthRateItems.length === 0;
+          var futureMonth = monthKey > mrvyFinanceMonthKey(getCurrentMonthStr());
+          var isMonthPaid = monthFee > 0 && monthDebt === 0 && !futureMonth;
+          var borderStyleClass = (feeZero || noConfiguredFee || futureMonth)
+            ? 'border-2 border-slate-200 bg-slate-50/30'
+            : (isMonthPaid ? 'border-2 border-emerald-500 bg-emerald-50/20' : 'border-2 border-red-400 bg-red-50/20');
 
           // 1. Nút "Chưa đóng": Admin bấm vào chuyển thẳng sang phần phiếu thu của học sinh đó
           var statusBadge = '';
-          if (isMonthPaid) {
-            statusBadge = '<span class="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">Đã đóng đủ</span>';
+          if (noConfiguredFee) {
+            statusBadge = '<span class="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">Chưa có mức phí áp dụng</span>';
+          } else if (feeZero) {
+            statusBadge = '<span class="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">Học phí 0 đ</span>';
+          } else if (futureMonth) {
+            statusBadge = '<span class="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">Chưa đến kỳ</span>';
+          } else if (isMonthPaid) {
+            statusBadge = '<span class="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">Đã đủ theo cộng dồn</span>';
           } else if (isAdmin) {
             statusBadge = '<button type="button" onclick="event.stopPropagation(); jumpToStudentTuitionReceipt(\'' + s.id + '\', \'' + mLabel + '\')" class="text-[11px] font-bold text-red-700 bg-red-100 hover:bg-red-200 px-2.5 py-0.5 rounded-md transition cursor-pointer flex items-center gap-1 shadow-2xs" title="Bấm để mở phần lập phiếu thu học phí cho học sinh này">' +
-              'Chưa đóng <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>' +
+              'Còn thiếu ' + formatMoney(monthDebt) + ' đ <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>' +
             '</button>';
           } else {
-            statusBadge = '<span class="text-[11px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded-md">Chưa đóng</span>';
+            statusBadge = '<span class="text-[11px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded-md">Còn thiếu ' + formatMoney(monthDebt) + ' đ</span>';
           }
 
           // 2. Nút "Học phí: ... đ": Admin bấm vào gọi thẳng hàm quickOpenSetStudentRate có sẵn
@@ -5984,24 +6032,56 @@ var editAttContext = { studentId: null, dateStr: null };
         return dateOrder || b.idx - a.idx;
       });
 
+      var profileRealCash = 0, profileReserveUsed = 0;
+      allStudentTuition.forEach(function(item) {
+        var amt = Math.max(0, Number(item.data.amount) || 0);
+        if (item.data.method === 'Tiền mặt' || item.data.method === 'Chuyển khoản') profileRealCash += amt;
+        if (item.data.method === 'Quỹ còn dư') profileReserveUsed += amt;
+      });
       var tuitionRowsHtml = '';
       if (allStudentTuition.length === 0) {
         tuitionRowsHtml = '<tr><td colspan="5" class="p-6 text-center text-slate-400 italic">Chưa có lịch sử đóng học phí</td></tr>';
       } else {
         tuitionRowsHtml = allStudentTuition.map(function(item, i) {
           var t = item.data;
-          var methodStyle = 'bg-slate-100 text-slate-700';
-          if (t.method === 'Chuyển khoản') methodStyle = 'bg-blue-50 text-blue-700 border border-blue-200 font-bold';
-          if (t.method === 'Tiền mặt') methodStyle = 'bg-amber-50 text-amber-800 border border-amber-200 font-bold';
-          if (t.method === 'Quỹ còn dư') methodStyle = 'bg-purple-100 text-purple-800 border border-purple-300 font-bold';
-
-          return '<tr class="border-b border-slate-100 hover:bg-slate-50">' +
-            '<td class="p-2.5 text-center font-bold text-slate-400">' + (i + 1) + '</td>' +
-            '<td class="p-2.5 font-medium text-slate-700 whitespace-nowrap">' + formatDateWithDay(t.date) + '</td>' +
-            '<td class="p-2.5 font-bold text-blue-800">' + (mrvyFinanceReceiptBreakdown(s, t, item.idx) || t.month || '-') + '</td>' +
-            '<td class="p-2.5 font-mono font-black text-emerald-700 whitespace-nowrap">' + formatMoney(t.amount) + ' đ</td>' +
-            '<td class="p-2.5"><span class="px-2 py-0.5 rounded text-[11px] ' + methodStyle + '">' + (t.method || '-') + '</span>' +
-              (!hideViewerNotes && t.note ? '<div class="text-[11px] text-slate-500 italic mt-0.5">' + t.note + '</div>' : '') +
+          var stored = mrvyReceiptStoredDetails(t);
+          var methodStyle = 'bg-slate-100 text-slate-700 border border-slate-200';
+          if (t.method === 'Chuyển khoản') methodStyle = 'bg-blue-50 text-blue-700 border border-blue-200';
+          if (t.method === 'Tiền mặt') methodStyle = 'bg-amber-50 text-amber-800 border border-amber-200';
+          if (t.method === 'Quỹ còn dư') methodStyle = 'bg-purple-100 text-purple-800 border border-purple-200';
+          var monthText = stored.months.length
+            ? stored.months.map(function(label) { return mrvyReceiptHtmlEscape(label); }).join(' <span class="text-slate-300 mx-1">•</span> ')
+            : '<span class="text-slate-500">Chưa ghi tháng trên phiếu</span>';
+          var splitText = stored.hasExactSplit
+            ? '<div class="mt-1 text-[11px] text-slate-600 leading-relaxed">' +
+                '<span class="font-semibold">Chi tiết đã ghi trên phiếu:</span> ' +
+                stored.splits.map(function(part) {
+                  return mrvyReceiptHtmlEscape(part.month) + ': <b class="text-slate-800">' + formatMoney(part.amount) + ' đ</b>';
+                }).join(' <span class="text-slate-300">|</span> ') +
+              '</div>'
+            : '';
+          var reserve = t.method === 'Quỹ còn dư';
+          var cash = t.method === 'Tiền mặt' || t.method === 'Chuyển khoản';
+          var paidNote = reserve
+            ? '<div class="text-[11px] text-purple-700 mt-1">Bù từ số tiền dư đã có, không phải khoản nộp mới.</div>'
+            : (!cash ? '<div class="text-[11px] text-amber-700 mt-1">Phương thức chưa được tính vào tổng thực thu.</div>' : '');
+          var recordedClass = String(t.className || '').trim();
+          var classLine = recordedClass
+            ? '<div class="text-[11px] text-slate-500 mt-0.5">Lớp ghi trên phiếu: ' + mrvyReceiptHtmlEscape(recordedClass) + '</div>'
+            : '';
+          return '<tr class="border-b border-slate-100 hover:bg-slate-50 align-top">' +
+            '<td class="p-3 text-center font-bold text-slate-400">' + (i + 1) + '</td>' +
+            '<td class="p-3 font-medium text-slate-700 whitespace-nowrap">' + formatDateWithDay(t.date) + classLine + '</td>' +
+            '<td class="p-3 min-w-[220px]">' +
+              '<div class="font-bold text-blue-900 leading-relaxed">' + monthText + '</div>' + splitText +
+            '</td>' +
+            '<td class="p-3 text-right font-mono font-black whitespace-nowrap ' + (reserve ? 'text-purple-700' : 'text-emerald-700') + '">' +
+              formatMoney(t.amount) + ' đ' +
+            '</td>' +
+            '<td class="p-3 min-w-[130px]">' +
+              '<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border ' + methodStyle + '">' + mrvyReceiptHtmlEscape(t.method || 'Chưa xác định') + '</span>' +
+              paidNote +
+              (!hideViewerNotes && t.note ? '<div class="text-[11px] text-slate-500 italic mt-1 break-words">' + mrvyReceiptHtmlEscape(t.note) + '</div>' : '') +
             '</td>' +
           '</tr>';
         }).join('');
@@ -6077,21 +6157,25 @@ var editAttContext = { studentId: null, dateStr: null };
           qrBlockHtml +
         '</div>' +
 
-        '<div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">' +
-          '<div class="flex items-center justify-between border-b pb-2.5">' +
+        '<div class="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border space-y-3">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">' +
             '<h3 class="font-black text-brand-dark text-sm uppercase flex items-center gap-2">' +
-              '<i class="fa-solid fa-clock-rotate-left text-amber-500"></i> ' + (isGuest ? '2.' : '3.') + ' Lịch Sử Các Lần Đóng Tiền (' + allStudentTuition.length + ' lần)' +
+              '<i class="fa-solid fa-clock-rotate-left text-amber-500"></i> ' + (isGuest ? '2.' : '3.') + ' Lịch sử giao dịch học phí (' + allStudentTuition.length + ' phiếu)' +
             '</h3>' +
+            '<div class="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">Tổng tiền đã nộp: <b class="font-mono">' + formatMoney(profileRealCash) + ' đ</b></div>' +
           '</div>' +
-          '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:160px;overscroll-behavior:contain;">' +
-            '<table class="w-full text-left border-collapse text-xs">' +
+          '<p class="text-[11px] leading-relaxed text-slate-600">Mỗi phiếu chỉ ghi nhận một lần. <b>Tháng ghi trên phiếu</b> là nội dung khi lập phiếu, không phải kết luận đã đóng đủ tháng đó. Số nợ và tiền dư hiện tại xem ở mục học phí phía trên.</p>' +
+          (profileReserveUsed > 0 ?
+            '<div class="text-[11px] text-purple-800 bg-purple-50 border border-purple-100 px-3 py-2 rounded-lg">Tổng phiếu sử dụng quỹ dư: <b>' + formatMoney(profileReserveUsed) + ' đ</b> (không cộng vào tổng tiền đã nộp).</div>' : '') +
+          '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:205px;overscroll-behavior:contain;">' +
+            '<table class="w-full min-w-[690px] text-left border-collapse text-xs">' +
               '<thead>' +
                 '<tr class="bg-slate-100 text-slate-600 uppercase font-bold sticky top-0 z-10">' +
                   '<th class="p-2.5 text-center w-10">STT</th>' +
-                  '<th class="p-2.5">Ngày Đóng</th>' +
-                  '<th class="p-2.5">Đóng Cho Tháng</th>' +
-                  '<th class="p-2.5">Số Tiền</th>' +
-                  '<th class="p-2.5">' + (hideViewerNotes ? 'Hình Thức' : 'Hình Thức / Ghi Chú') + '</th>' +
+                  '<th class="p-2.5">Ngày thu</th>' +
+                  '<th class="p-2.5">Tháng ghi trên phiếu</th>' +
+                  '<th class="p-2.5 text-right">Giá trị phiếu</th>' +
+                  '<th class="p-2.5">Hình thức</th>' +
                 '</tr>' +
               '</thead>' +
               '<tbody>' + tuitionRowsHtml + '</tbody>' +
@@ -6525,7 +6609,7 @@ var editAttContext = { studentId: null, dateStr: null };
           '<td class="p-2.5 font-bold text-slate-800">' + displayFullName + '</td>' +  // Hiển thị tên kèm lớp ở đây
           '<td class="p-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap">' + formatMoney(t.amount) + ' đ</td>' +
           '<td class="p-2.5"><span class="px-2 py-0.5 rounded text-[11px] ' + methodStyle + '">' + t.method + '</span></td>' +
-          '<td class="p-2.5 text-indigo-700 font-semibold whitespace-normal">' + (detailLine || t.month || '-') + '</td>' +
+          '<td class="p-2.5 text-indigo-700 font-semibold whitespace-normal">' + mrvyReceiptHtmlEscape(detailLine || t.month || '-') + '</td>' +
           '<td class="p-2.5 text-slate-400 italic">' + (t.note || '-') + '</td>' +
           '<td class="p-2.5 text-right whitespace-nowrap"><button onclick="openReceiptModal(' + item.originalIndex + ')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold px-2 py-1 rounded text-[11px] transition shadow-sm"><i class="fa-solid fa-print mr-1"></i> In phiếu</button></td>' +
         '</tr>';
