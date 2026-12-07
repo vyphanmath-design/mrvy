@@ -5485,7 +5485,7 @@ var editAttContext = { studentId: null, dateStr: null };
         box.className = 'mt-3 space-y-3 text-left';
         box.innerHTML =
           '<div class="px-4 py-2 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs font-extrabold text-emerald-800 uppercase tracking-wider text-center shadow-2xs">' +
-            '👇 Bấm vào tên học sinh để xem hồ sơ (' + matches.length + ' em):' +
+            '👇 Bấm vào tên học sinh để xem học phí và thông tin học tập (' + matches.length + ' em):' +
           '</div>' +
           groupsHtml;
         box.classList.remove('hidden');
@@ -5510,7 +5510,7 @@ var editAttContext = { studentId: null, dateStr: null };
         initAttendanceState(getActiveStudents());
         renderAllViews();
         if (typeof applyGuestStudentLock === 'function') applyGuestStudentLock();
-        showToast('Đã mở hồ sơ học tập của học sinh!');
+        showToast('Đã mở thông tin học phí và học tập của học sinh!');
       } else {
         handleGuestLogin();
       }
@@ -5688,11 +5688,10 @@ var editAttContext = { studentId: null, dateStr: null };
     }
 
     function renderGuestFullStudentProfile(s, selectedMonth) {
-      if (currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST') {
-        return '<div class="bg-white rounded-2xl border p-6 text-center text-slate-600 font-semibold">Đăng nhập tài khoản học sinh để xem hồ sơ chi tiết.</div>';
-      }
-      // STUDENT/GUEST: không hiển thị ghi chú tự do trong hồ sơ; dữ liệu gốc giữ nguyên cho Admin.
+      // Khách được xem thanh toán, biên nhận và điểm danh của học sinh đã chọn;
+      // không hiển thị khối thông tin cá nhân chi tiết.
       var profileViewerRole = currentUser ? String(currentUser.role || '').toUpperCase() : '';
+      var isGuest = profileViewerRole === 'GUEST';
       var hideViewerNotes = (profileViewerRole === 'STUDENT' || profileViewerRole === 'GUEST');
       var cleanStuId = formatStudentId(s.id);
       var cleanStuName = cleanName(s.name);
@@ -5969,10 +5968,11 @@ var editAttContext = { studentId: null, dateStr: null };
         '<div class="flex items-center justify-between bg-white px-4 py-3 rounded-2xl shadow-sm border">' +
           '<div class="flex items-center gap-2">' +
             '<span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>' +
-            '<span class="font-bold text-slate-700 text-xs sm:text-sm">Đang xem hồ sơ chi tiết của học sinh: <b class="text-brand-dark uppercase">' + s.name + ' (' + cleanStuId + ')</b></span>' +
+            '<span class="font-bold text-slate-700 text-xs sm:text-sm">' + (isGuest ? 'Thông tin đóng học phí và học tập: ' : 'Đang xem hồ sơ chi tiết của học sinh: ') + '<b class="text-brand-dark uppercase">' + s.name + ' (' + cleanStuId + ')</b></span>' +
           '</div>' +
         '</div>' +
 
+        (!isGuest ? (
         '<div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">' +
           '<h3 class="font-black text-brand-dark text-sm uppercase border-b pb-2.5 flex items-center gap-2">' +
             '<i class="fa-solid fa-id-card text-emerald-600"></i> 1. Thông Tin Học Sinh' +
@@ -6004,12 +6004,13 @@ var editAttContext = { studentId: null, dateStr: null };
               '<div class="text-[11px] text-blue-800 mt-1 font-semibold">' + ([s.parentRelation, s.parentName].filter(Boolean).join(' · ') || '') + '</div>' +
             '</div>' +
           '</div>' +
-        '</div>' +
+        '</div>'
+        ) : '') +
 
         '<div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">' +
           '<div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">' +
             '<h3 class="font-black text-brand-dark text-sm uppercase flex items-center gap-2">' +
-              '<i class="fa-solid fa-qrcode text-red-600"></i> 2. Tình Trạng Học Phí & Mã QR Đóng Học Phí' +
+              '<i class="fa-solid fa-qrcode text-red-600"></i> ' + (isGuest ? '1.' : '2.') + ' Tình Trạng Học Phí & Mã QR Đóng Học Phí' +
             '</h3>' +
             '<div class="flex items-center gap-1.5">' +
               '<span class="text-xs font-bold text-slate-500 whitespace-nowrap"><i class="fa-regular fa-calendar-days text-emerald-600 mr-1"></i>Tính đến:</span>' +
@@ -6036,7 +6037,7 @@ var editAttContext = { studentId: null, dateStr: null };
         '<div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">' +
           '<div class="flex items-center justify-between border-b pb-2.5">' +
             '<h3 class="font-black text-brand-dark text-sm uppercase flex items-center gap-2">' +
-              '<i class="fa-solid fa-clock-rotate-left text-amber-500"></i> 3. Lịch Sử Các Lần Đóng Tiền (' + allStudentTuition.length + ' lần)' +
+              '<i class="fa-solid fa-clock-rotate-left text-amber-500"></i> ' + (isGuest ? '2.' : '3.') + ' Lịch Sử Các Lần Đóng Tiền (' + allStudentTuition.length + ' lần)' +
             '</h3>' +
           '</div>' +
           '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:160px;overscroll-behavior:contain;">' +
@@ -6058,7 +6059,7 @@ var editAttContext = { studentId: null, dateStr: null };
         '<div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">' +
           '<div class="flex items-center justify-between border-b pb-2.5">' +
             '<h3 class="font-black text-brand-dark text-sm uppercase flex items-center gap-2">' +
-              '<i class="fa-solid fa-calendar-check text-blue-600"></i> 4. Chi Tiết Điểm Danh Tất Cả Các Buổi' +
+              '<i class="fa-solid fa-calendar-check text-blue-600"></i> ' + (isGuest ? '3.' : '4.') + ' Chi Tiết Điểm Danh Tất Cả Các Buổi' +
             '</h3>' +
           '</div>' +
           '<div class="flex flex-wrap items-center gap-3 text-xs font-bold bg-slate-50 p-2.5 rounded-xl border border-slate-200">' +
@@ -6101,7 +6102,12 @@ var editAttContext = { studentId: null, dateStr: null };
       }
 
       if (isGuest) {
-        container.innerHTML = '<div class="bg-white p-7 rounded-2xl border border-slate-200 text-center text-slate-600 font-semibold">Thông tin hồ sơ học sinh chỉ hiển thị khi đăng nhập tài khoản học sinh.</div>';
+        var guestStudent = (getActiveStudents() || []).find(function(stu) {
+          return selectedGuestStudentId && formatStudentId(stu.id) === formatStudentId(selectedGuestStudentId);
+        });
+        container.innerHTML = guestStudent
+          ? renderGuestFullStudentProfile(guestStudent, selectedMonth)
+          : '<div class="bg-white p-7 rounded-2xl border text-center text-slate-600 font-semibold">Vui lòng chọn học sinh từ màn hình tra cứu để xem học phí, mã QR và thông tin học tập.</div>';
         return;
       }
 
@@ -10712,14 +10718,11 @@ function applyGuestStudentLock() {
         return;
       }
 
-      // GUEST không có quyền xem hồ sơ; không hiển thị ô tra cứu hồ sơ cá nhân.
+      // Khách vẫn dùng khu thanh toán và các mục điểm danh/bảng điểm sau khi chọn học sinh;
+      // không cho mở ô tra cứu chi tiết hoặc hiển thị dữ liệu của lớp khác.
       if (isGuest) {
         if (filterTopBar) filterTopBar.style.display = 'none';
         if (guideBanner) guideBanner.style.display = 'none';
-        if (navSidebar) navSidebar.style.display = '';
-        if (navBtnDiemDanh) navBtnDiemDanh.style.display = '';
-        if (navBtnHoSo) navBtnHoSo.style.display = '';
-        return;
       }
 
       // Kiểm tra xem Phụ huynh đã chọn học sinh hợp lệ chưa
@@ -10861,10 +10864,7 @@ function applyGuestStudentLock() {
     var _origSwitchTab = window.switchTab;
     window.switchTab = function(id) {
       var role = currentUser ? String(currentUser.role || '').toUpperCase() : '';
-      if (role === 'GUEST' && !selectedGuestStudentId && id !== 'tab-diemdanh') {
-        showToast('Vui lòng tìm và chọn học sinh trước!', true);
-        return;
-      }
+      // Không khóa việc xem các mục khác chỉ vì đang ở chế độ Phụ huynh.
       applyGuestStudentLock();
       if (typeof _origSwitchTab === 'function') _origSwitchTab(id);
       applyGuestStudentLock();
