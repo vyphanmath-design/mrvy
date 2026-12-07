@@ -31,7 +31,9 @@ async function fetchAllRows(supabase, tableName, orderCol = 'id', ascending = tr
       query = query.order(orderCol, { ascending });
     }
     const { data, error } = await query.range(from, from + step - 1);
-    if (error || !data || data.length === 0) break;
+    if (error) throw new Error('Không thể tải đủ bảng ' + tableName + ': ' + error.message);
+    if (!Array.isArray(data)) throw new Error('Dữ liệu bảng ' + tableName + ' không hợp lệ');
+    if (data.length === 0) break;
 
     allData = allData.concat(data);
     if (data.length < step) break; // Đã lấy hết trang cuối
@@ -185,11 +187,8 @@ async function requireRole_(supabase, token, allowedRoles) {
 async function clearStudentDataFromDB_(supabase, studentId) {
   const targetId = formatStudentId(studentId);
   if (!targetId) return;
-  await Promise.all([
-    supabase.from('diem_danh').delete().eq('ma_hs', targetId),
-    supabase.from('hoc_phi').delete().eq('ma_hs', targetId),
-    supabase.from('cau_hinh').delete().eq('loai', 'STUDENT').eq('key', targetId)
-  ]);
+  const {error}=await supabase.rpc('mrvy_clear_student_data_atomic',{p_id:targetId});
+  if(error)throw new Error('Không xóa sạch được lịch sử HS nghỉ: '+error.message);
 }
 
 // MRVY - Nghỉ học: chốt nợ vào ghi chú rồi giữ nguyên cơ chế xóa lịch sử học phí và điểm danh cũ.
@@ -375,7 +374,8 @@ async function getInitialData(supabase, token) {
     bvData,
     ldData,
     dktData,
-    cpData
+    cpData,
+    classData
   ] = await Promise.all([
     fetchAllRows(supabase, 'cau_hinh', 'id', true),
     fetchAllRows(supabase, 'hoc_sinh', 'id', true),
@@ -385,8 +385,17 @@ async function getInitialData(supabase, token) {
     fetchAllRows(supabase, 'bai_viet', 'id', false),
     fetchAllRows(supabase, 'lich_day', null, true),
     fetchAllRows(supabase, 'diem_kiem_tra', 'id', true),
-    fetchAllRows(supabase, 'chi_phi', 'id', true)
+    fetchAllRows(supabase, 'chi_phi', 'id', true),
+    fetchAllRows(supabase, 'mrvy_lich_su_chuyen_lop', 'id', true)
   ]);
+  const isAdmin=String(serverRole||'').toUpperCase()==='ADMIN';
+  const [rateAudit,receiptAudit]=isAdmin ? await Promise.all([
+    supabase.from('mrvy_nhat_ky_muc_phi').select('id,loai,khoa,thang,muc_cu,muc_moi,hanh_dong,nguoi_sua,thoi_diem')
+      .order('id',{ascending:false}).limit(100),
+    supabase.from('mrvy_nhat_ky_phieu_thu').select('id,phieu_id,ma_hs,hanh_dong,du_lieu_cu,du_lieu_moi,nguoi_sua,thoi_diem')
+      .order('id',{ascending:false}).limit(100)
+  ]) : [{data:[],error:null},{data:[],error:null}];
+  if(rateAudit.error || receiptAudit.error) throw new Error('Không tải được nhật ký tài chính: '+(rateAudit.error||receiptAudit.error).message);
   // Kho nghỉ dài hạn - chỉ trả về cho Admin; không nhầm với danh sách nghỉ tạm thời.
   const archivedStudents = String(serverRole || '').toUpperCase() === 'ADMIN'
     ? (await readArchiveRows_(supabase)).map(mapArchiveStudent_) : [];
@@ -526,7 +535,10 @@ async function getInitialData(supabase, token) {
     examScores,
     expenses,
     archivedStudents,
-    wheelPrizes
+    wheelPrizes,
+    classTransitions:(classData||[]).map(r=>({id:r.id,studentId:formatStudentId(r.ma_hs),oldClass:String(r.lop_cu||''),newClass:String(r.lop_moi||''),oldGrade:String(r.khoi_cu||''),newGrade:String(r.khoi_moi||''),date:toStandardDateStr(r.ngay_chuyen)})),
+    rateAudit:rateAudit.data||[],
+    receiptAudit:receiptAudit.data||[]
   };
 }
 
@@ -546,15 +558,42 @@ function mrvyExpectedFee_(stu, rates, monthKey) {
   const yy=Math.floor((monthKey-1)/12), mm=monthKey-yy*12;
   const matchingMonth=r=>mrvyMonthKey_(r.thang)===monthKey;
   const last=list=>list.length?Number(list[list.length-1].muc_gia)||0:null;
+  if (/DOI|ĐỢI/i.test(String(stu.lop||''))) return 0;
   const person=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='STUDENT' && formatStudentId(r.key)===formatStudentId(stu.ma_hs) && matchingMonth(r)));
   if(person!==null) return Math.max(0,person);
   const start=mrvyMonthKey_(stu.thang_bat_dau);
-  if (!start || monthKey<start || /DOI|ĐỢI/i.test(String(stu.lop||''))) return 0;
-  const cl=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='CLASS' && String(r.key||'').trim().toUpperCase()===String(stu.lop||'').trim().toUpperCase() && matchingMonth(r)));
+  if (!start || monthKey<start) return 0;
+  const feeClass=mrvyClassAtMonth_(stu,monthKey);
+  const cl=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='CLASS' && String(r.key||'').trim().toUpperCase()===feeClass.className.toUpperCase() && matchingMonth(r)));
   if(cl!==null)return Math.max(0,cl);
-  const grade=String(stu.truong_khoi||'').match(/(?:6|7|8|9|10|11|12)/)?.[0]||'';
+  const grade=String(feeClass.grade||'').match(/(?:6|7|8|9|10|11|12)/)?.[0]||'';
   const gr=last(rates.filter(r=>String(r.loai||'').toUpperCase()==='GRADE' && String(r.key||'').includes(grade) && grade && matchingMonth(r)));
   return Math.max(0,gr||0);
+}
+// Class at the FIRST day of the billed month. Later moves never rewrite an earlier month's class.
+// For months before the first recorded move, use that first move's OLD class/grade.
+function mrvyClassAtMonth_(student, monthKey, movements) {
+  const list = Array.isArray(movements) ? movements : (student?._classTransitions || []);
+  if (!list.length) return {className:String(student?.lop || '').trim(), grade:String(student?.truong_khoi || '').trim()};
+  const ordered = [...list].sort((a,b) => Number(a.id)-Number(b.id));
+  let className = String(ordered[0].lop_cu || '').trim();
+  let grade = String(ordered[0].khoi_cu || '').trim();
+  const year=Math.floor((monthKey-1)/12), month=monthKey-year*12;
+  const firstDay=year+'-'+String(month).padStart(2,'0')+'-01';
+  for (const row of ordered) {
+    if (String(row.ngay_chuyen || '').slice(0,10) <= firstDay) {
+      className=String(row.lop_moi || '').trim();
+      grade=String(row.khoi_moi || '').trim();
+    }
+  }
+  return {className,grade};
+}
+async function mrvyLoadStudentMoves_(supabase, studentId) {
+  const {data,error}=await supabase.from('mrvy_lich_su_chuyen_lop')
+    .select('id,ma_hs,lop_cu,lop_moi,khoi_cu,khoi_moi,ngay_chuyen')
+    .eq('ma_hs',formatStudentId(studentId)).order('id',{ascending:true});
+  if(error)throw new Error('Không xác minh được lịch sử chuyển lớp: '+error.message);
+  return data || [];
 }
 async function mrvyValidateReserveReceipt_(supabase, feeData) {
   const id=formatStudentId(feeData?.studentId);
@@ -562,6 +601,7 @@ async function mrvyValidateReserveReceipt_(supabase, feeData) {
   if (!id || !targetKey || mrvyReceiptMonths_(feeData?.month).length!==1) throw new Error('Tháng hoặc mã HS không hợp lệ để trích quỹ dư');
   const {data:stu,error:stuErr}=await supabase.from('hoc_sinh').select('*').eq('ma_hs',id).maybeSingle();
   if(stuErr || !stu || studentInactive_(stu)) throw new Error('Học sinh không còn đủ điều kiện lập phiếu quỹ dư');
+  stu._classTransitions=await mrvyLoadStudentMoves_(supabase,id);
   const {data:rateRows,error:rateErr}=await supabase.from('cau_hinh').select('loai,key,thang,muc_gia,id').in('loai',['STUDENT','CLASS','GRADE']).order('id',{ascending:true});
   if(rateErr) throw new Error('Không đối chiếu được mức học phí: '+rateErr.message);
   const receipts=[];
@@ -905,7 +945,10 @@ export default async function handler(req, res) {
         const year=Number(vnParts.find(p=>p.type==='year').value);
         const month=Number(vnParts.find(p=>p.type==='month').value);
         const targetKey=year*12+month;
-        const byId=new Map((students||[]).map(s=>[formatStudentId(s.ma_hs),s]));
+        const allMoves=await fetchAllRows(supabase,'mrvy_lich_su_chuyen_lop','id',true);
+        const movementsById=new Map();
+        for(const m of allMoves){const id=formatStudentId(m.ma_hs);if(!movementsById.has(id))movementsById.set(id,[]);movementsById.get(id).push(m);}
+        const byId=new Map((students||[]).map(s=>{s._classTransitions=movementsById.get(formatStudentId(s.ma_hs))||[];return [formatStudentId(s.ma_hs),s];}));
         const skipped=[],proof=[];
         for(const id of ids){
           const stu=byId.get(id);
@@ -938,66 +981,51 @@ export default async function handler(req, res) {
       }
 
       case 'updateStudent': {
-        let token, studentData;
-        if (args.length === 1 && typeof args[0] === 'object') {
-          studentData = args[0];
-          token = null;
-        } else {
-          [token, studentData] = args;
-          await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT']);
-        }
-
-        const targetId = formatStudentId(studentData.id);
-        const updatePayload = {
-          ho_va_ten: studentData.name,
-          truong_khoi: studentData.grade,
-          lop: studentData.className,
-          sdt_hs: formatPhone(studentData.phone),
-          sdt_phu_huynh: formatPhone(studentData.parentPhone),
-          truong: studentData.school || '',
-          ghi_chu: studentData.note || ''
+        const [token, studentData] = args;
+        const actor=await requireRole_(supabase,token,['ADMIN','ASSISTANT']);
+        if(!studentData || typeof studentData!=='object' || typeof studentData.expectedClass!=='string'
+           || typeof studentData.expectedGrade!=='string') throw new Error('Vui lòng tải lại danh sách học sinh trước khi sửa.');
+        const targetId=formatStudentId(studentData.id);
+        const updatePayload={
+          ho_va_ten:String(studentData.name||'').trim(),
+          truong_khoi:String(studentData.grade||'').trim(),
+          lop:String(studentData.className||'').trim(),
+          sdt_hs:formatPhone(studentData.phone),
+          sdt_phu_huynh:formatPhone(studentData.parentPhone),
+          truong:String(studentData.school||''),
+          ghi_chu:String(studentData.note||'')
         };
-
-        if (Object.prototype.hasOwnProperty.call(studentData, 'parentName')) {
-          updatePayload.ten_phu_huynh = String(studentData.parentName || '').trim();
+        if(Object.prototype.hasOwnProperty.call(studentData,'parentName'))updatePayload.ten_phu_huynh=String(studentData.parentName||'').trim();
+        if(Object.prototype.hasOwnProperty.call(studentData,'parentRelation'))updatePayload.quan_he_phu_huynh=String(studentData.parentRelation||'').trim();
+        if(studentData.isRestore){
+          updatePayload.trang_thai='';updatePayload.ghi_chu='';updatePayload.thang_bat_dau='';
         }
-        if (Object.prototype.hasOwnProperty.call(studentData, 'parentRelation')) {
-          updatePayload.quan_he_phu_huynh = String(studentData.parentRelation || '').trim();
-        }
-
-        if (studentData.isRestore) {
-          updatePayload.trang_thai = '';
-          updatePayload.ghi_chu = '';
-          updatePayload.thang_bat_dau = '';
-        }
-
-        await supabase.from('hoc_sinh').update(updatePayload).eq('ma_hs', targetId);
-        if (!studentData.isRestore && studentInactive_({trang_thai:updatePayload.trang_thai,ghi_chu:updatePayload.ghi_chu})) {
-          await revokeStudentSessions_(supabase,targetId);
-        }
-
-        const isWaiting =
-          String(studentData.className || '').toUpperCase().includes('ĐỢI') ||
-          String(studentData.className || '').toUpperCase().includes('DOI');
-        if (isWaiting) await clearStudentDataFromDB_(supabase, targetId);
-
-        const data = await getInitialData(supabase, token);
-        return res.json({ result: data });
+        if(!targetId || !updatePayload.lop || !updatePayload.truong_khoi || !updatePayload.ho_va_ten)
+          throw new Error('Thiếu thông tin học sinh, khối hoặc lớp.');
+        const {data:written,error}=await supabase.rpc('mrvy_update_student_atomic',{
+          p_id:targetId,p_expected_class:studentData.expectedClass,
+          p_expected_grade:studentData.expectedGrade,p_changes:updatePayload,
+          p_actor:String(actor.name||actor.username||'Admin')
+        });
+        if(error || !written)throw new Error('Không cập nhật được hồ sơ và lịch sử chuyển lớp: '+(error?.message||''));
+        if(!studentData.isRestore && studentInactive_({ghi_chu:updatePayload.ghi_chu}))await revokeStudentSessions_(supabase,targetId);
+        if(mrvyPromotionWaiting_(updatePayload.lop))await clearStudentDataFromDB_(supabase,targetId);
+        return res.json({result:await getInitialData(supabase,token)});
       }
 
       case 'updateStudentClass': {
-        const [token, studentId, studentName, newClass] = args;
-        await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT']);
-        const targetId = formatStudentId(studentId);
-        await supabase.from('hoc_sinh').update({ lop: newClass }).eq('ma_hs', targetId);
-
-        const isWaiting =
-          String(newClass || '').toUpperCase().includes('ĐỢI') ||
-          String(newClass || '').toUpperCase().includes('DOI');
-        if (isWaiting) await clearStudentDataFromDB_(supabase, targetId);
-
-        const data = await getInitialData(supabase, token);
-        return res.json({ result: data });
+        const [token, studentId, studentName, newClass, expectedClass, expectedGrade] = args;
+        const actor=await requireRole_(supabase,token,['ADMIN','ASSISTANT']);
+        const targetId=formatStudentId(studentId);
+        if(!targetId || !String(newClass||'').trim() || typeof expectedClass!=='string' || typeof expectedGrade!=='string')
+          throw new Error('Thông tin lớp cũ không hợp lệ; hãy tải lại dữ liệu trước khi chuyển.');
+        const {data:written,error}=await supabase.rpc('mrvy_update_student_atomic',{
+          p_id:targetId,p_expected_class:expectedClass,p_expected_grade:expectedGrade,
+          p_changes:{lop:String(newClass).trim()},p_actor:String(actor.name||actor.username||'Admin')
+        });
+        if(error || !written)throw new Error('Không chuyển được lớp và lưu lịch sử: '+(error?.message||''));
+        if(mrvyPromotionWaiting_(newClass))await clearStudentDataFromDB_(supabase,targetId);
+        return res.json({result:await getInitialData(supabase,token)});
       }
 
       case 'deleteStudentFromSheet': {
@@ -1210,11 +1238,13 @@ export default async function handler(req, res) {
           });
 
           for (const del of toDelete) {
-            await supabase.from('diem_danh').delete().eq('ngay', del.ngay).eq('ma_hs', del.ma_hs);
+            const {error}=await supabase.from('diem_danh').delete().eq('ngay', del.ngay).eq('ma_hs', del.ma_hs);
+            if(error)throw new Error('Không xóa được điểm danh: '+error.message);
           }
 
           if (toUpsert.length > 0) {
-            await supabase.from('diem_danh').upsert(toUpsert, { onConflict: 'ngay,ma_hs' });
+            const {error}=await supabase.from('diem_danh').upsert(toUpsert, { onConflict: 'ngay,ma_hs' });
+            if(error)throw new Error('Không lưu được điểm danh: '+error.message);
           }
 
           const stuIdsToCheck = Object.keys(firstMonthUpdates);
@@ -1269,63 +1299,58 @@ export default async function handler(req, res) {
       case 'saveTuition': {
         const [token, feeData] = args;
         await requireRole_(supabase, token, ['ADMIN']);
-        const todayStr = getTodayVN();
-        if (String(feeData.method || '') === 'Quỹ còn dư') {
-          const checked = await mrvyValidateReserveReceipt_(supabase,feeData);
-          const note = 'Thanh toán bằng quỹ dư chuyển từ các tháng trước' + (feeData.note && !/quỹ dư/i.test(String(feeData.note)) ? ' | ' + String(feeData.note).trim().slice(0,120) : '');
-          const {error}=await supabase.from('hoc_phi').insert({
-            ngay_thu:todayStr,so_tien:checked.amount,hinh_thuc:'Quỹ còn dư',
-            thang:String(feeData.month).trim(),lop:String(checked.student.lop||''),
-            ghi_chu:note,ma_hs:checked.id
-          });
-          if(error)throw new Error('Không tạo được phiếu thanh toán bằng quỹ dư: '+error.message);
-          return res.json({result:await getInitialData(supabase,token)});
-        }
-        await supabase.from('hoc_phi').insert({
-          ngay_thu: todayStr,
-          so_tien: Number(feeData.amount) || 0,
-          hinh_thuc: feeData.method || 'Tiền mặt',
-          thang: feeData.month || '',
-          lop: feeData.className || '',
-          ghi_chu: feeData.note || '',
-          ma_hs: formatStudentId(feeData.studentId)
+        if(!feeData || typeof feeData!=='object') throw new Error('Phiếu thu không hợp lệ');
+        const id=formatStudentId(feeData.studentId);
+        const requestId=String(feeData.requestId||'');
+        if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId))
+          throw new Error('Mã yêu cầu thu không hợp lệ. Hãy tải lại màn hình thu học phí.');
+        const method=String(feeData.method||'');
+        let amount=Number(feeData.amount);
+        let note=String(feeData.note||'').trim();
+        if(method==='Quỹ còn dư'){
+          const {data:already,error:checkErr}=await supabase.from('mrvy_phieu_thu_yeu_cau')
+            .select('phieu_id').eq('request_id',requestId).maybeSingle();
+          if(checkErr)throw new Error('Không kiểm tra được yêu cầu lập phiếu: '+checkErr.message);
+          if(!already){
+            const checked=await mrvyValidateReserveReceipt_(supabase,feeData);
+            amount=checked.amount;
+          }
+          note='Thanh toán bằng quỹ dư chuyển từ các tháng trước'+(note && !/quỹ dư/i.test(note)?' | '+note.slice(0,120):'');
+        } else if(!['Tiền mặt','Chuyển khoản'].includes(method))throw new Error('Hình thức thu không hợp lệ');
+        if(!Number.isSafeInteger(amount)||amount<=0)throw new Error('Số tiền thu không hợp lệ');
+        const {data:saved,error:writeErr}=await supabase.rpc('mrvy_save_receipt_atomic',{
+          p_request:requestId,p_student_id:id,p_amount:amount,p_method:method,
+          p_month:String(feeData.month||'').trim(),p_class:String(feeData.className||'').trim(),p_note:note
         });
-        const data = await getInitialData(supabase, token);
-        return res.json({ result: data });
+        if(writeErr || !saved)throw new Error('Phiếu thu chưa được xác nhận lưu: '+(writeErr?.message||''));
+        return res.json({result:await getInitialData(supabase,token)});
       }
 
       case 'saveCustomTuitionRate': {
-        const [token, type, key, month, amount] = args;
-        await requireRole_(supabase, token, ['ADMIN']);
-        const numAmount = Number(amount) || 0;
-        const upperType = String(type).trim().toUpperCase();
-        const keyToSave = upperType === 'STUDENT' ? formatStudentId(key) : String(key).trim();
-        const targetMonthClean = cleanName(month);
+        const [token,type,key,month,amount] = args;
+        const actor=await requireRole_(supabase,token,['ADMIN']);
+        const upperType=String(type||'').trim().toUpperCase();
+        const keyToSave=upperType==='STUDENT'?formatStudentId(key):String(key||'').trim();
+        const {data:count,error}=await supabase.rpc('mrvy_save_rates_atomic',{
+          p_type:upperType,p_keys:[keyToSave],p_month:String(month||'').trim(),
+          p_amount:Number(amount),p_actor:String(actor.name||actor.username||'Admin')
+        });
+        if(error || count!==1)throw new Error('Không lưu được học phí: '+(error?.message||''));
+        return res.json({result:await getInitialData(supabase,token)});
+      }
 
-        const { data: existingList } = await supabase.from('cau_hinh').select('*').eq('loai', upperType);
-        let foundId = null;
-        for (const item of existingList || []) {
-          const cellKeyClean = upperType === 'STUDENT' ? formatStudentId(item.key) : cleanName(item.key);
-          const targetKeyClean = upperType === 'STUDENT' ? keyToSave : cleanName(keyToSave);
-          if (cellKeyClean === targetKeyClean && cleanName(item.thang) === targetMonthClean) {
-            foundId = item.id;
-            break;
-          }
-        }
-
-        if (foundId) {
-          await supabase.from('cau_hinh').update({ key: keyToSave, muc_gia: numAmount }).eq('id', foundId);
-        } else {
-          await supabase.from('cau_hinh').insert({
-            loai: upperType,
-            key: keyToSave,
-            thang: String(month).trim(),
-            muc_gia: numAmount
-          });
-        }
-
-        const data = await getInitialData(supabase, token);
-        return res.json({ result: data });
+      case 'saveCustomTuitionRatesBatch': {
+        const [token,type,keys,month,amount]=args;
+        const actor=await requireRole_(supabase,token,['ADMIN']);
+        const upperType=String(type||'').trim().toUpperCase();
+        if(!Array.isArray(keys)||!keys.length||keys.length>500)throw new Error('Danh sách học phí không hợp lệ');
+        const safeKeys=[...new Set(keys.map(x=>upperType==='STUDENT'?formatStudentId(x):String(x||'').trim()))];
+        const {data:count,error}=await supabase.rpc('mrvy_save_rates_atomic',{
+          p_type:upperType,p_keys:safeKeys,p_month:String(month||'').trim(),
+          p_amount:Number(amount),p_actor:String(actor.name||actor.username||'Admin')
+        });
+        if(error || count!==safeKeys.length)throw new Error('Chưa lưu đủ học phí của nhóm: '+(error?.message||''));
+        return res.json({result:await getInitialData(supabase,token)});
       }
 
       case 'saveTeacherAvatar': {
