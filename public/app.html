@@ -278,6 +278,44 @@
     #expenseModal.mrvy-expense-readonly #expenseTableBody input,
     #expenseModal.mrvy-expense-readonly #expenseTableBody select,
     #expenseModal.mrvy-expense-readonly #expenseTableBody button {pointer-events:none;opacity:.65;}
+
+    /* MRVY - chỉ bố cục lịch sử phiếu thu, không thay đổi phép tính */
+    #tuitionHistoryContainer .mrvy-admin-receipt-table {
+      width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12px;
+    }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table th,
+    #tuitionHistoryContainer .mrvy-admin-receipt-table td {
+      white-space: nowrap; vertical-align: middle; padding: 8px 9px; line-height: 1.35;
+    }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table th { font-size: 11px; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-name { min-width: 158px; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months { min-width: 220px; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-note { max-width: 190px; }
+    .mrvy-receipt-compact-months {
+      display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 7px;
+      white-space: nowrap; width: max-content; max-width: none;
+      color: #1e40af; font-size: 11.5px; font-weight: 700;
+      font-variant-numeric: tabular-nums; line-height: 1.45;
+    }
+    .mrvy-receipt-compact-months .mrvy-compact-month-part { display:inline-block; white-space:nowrap; }
+    .mrvy-receipt-compact-months .mrvy-compact-month-divider { color:#cbd5e1; font-weight:400; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table {
+      min-width: 580px; width: max-content; border-collapse: collapse; font-size: 12px;
+    }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th,
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td {
+      white-space:nowrap; padding: 9px 10px; vertical-align:middle; line-height:1.35;
+    }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th { font-size: 11px; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months { min-width: 180px; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-method { max-width: 128px; }
+    @media (max-width: 768px) {
+      #tuitionHistoryContainer { padding: 12px !important; }
+      #tuitionHistoryContainer .mrvy-admin-receipt-table th,
+      #tuitionHistoryContainer .mrvy-admin-receipt-table td { padding: 9px 8px; }
+      .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th,
+      .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td { padding: 9px 8px; }
+    }
 </style>
 </head>
 <body class="h-screen flex flex-col overflow-hidden select-none bg-[#0b2447]">
@@ -975,18 +1013,17 @@
               </div>
             </div>
 
-            <div class="overflow-x-auto max-h-[480px] overflow-y-auto custom-scrollbar border rounded-xl">
-              <table class="w-full text-left border-collapse text-xs">
+            <div class="mrvy-admin-receipts-scroll overflow-x-auto max-h-[480px] overflow-y-auto custom-scrollbar border rounded-xl">
+              <table class="mrvy-admin-receipt-table text-left text-xs">
                 <thead class="sticky top-0 z-10 bg-slate-100 shadow-sm">
                   <tr class="text-slate-600 uppercase font-semibold">
-                    <th class="p-2.5 rounded-l-lg">Ngày Thu</th>
-                    <th class="p-2.5">Mã HS</th>
-                    <th class="p-2.5">Họ và Tên</th>
-                    <th class="p-2.5">Số Tiền</th>
-                    <th class="p-2.5">Hình Thức</th>
-                    <th class="p-2.5">Tháng</th>
-                    <th class="p-2.5">Ghi Chú</th>
-                    <th class="p-2.5 text-right rounded-r-lg">In Phiếu</th>
+                    <th class="rounded-l-lg">Ngày thu</th>
+                    <th>Học sinh / Mã</th>
+                    <th>Số tiền</th>
+                    <th>Tháng / tình trạng</th>
+                    <th>Hình thức</th>
+                    <th>Ghi chú</th>
+                    <th class="text-right rounded-r-lg">In phiếu</th>
                   </tr>
                 </thead>
                 <tbody id="tuitionHistoryTableBody" class="divide-y divide-slate-100"></tbody>
@@ -5806,6 +5843,71 @@ var editAttContext = { studentId: null, dateStr: null };
       return pieces.join(' | ');
     }
 
+    // Chỉ định dạng ngắn nội dung đang hiển thị; không thay đổi phân bổ hay dữ liệu phiếu.
+    function mrvyShortReceiptMoney(value) {
+      var n = Number(value);
+      if (!Number.isSafeInteger(n) || n < 0) return formatMoney(value) + 'đ';
+      if (n >= 1000000 && n % 1000 === 0)
+        return (n / 1000000).toLocaleString('vi-VN', {maximumFractionDigits:3}) + 'tr';
+      if (n >= 1000)
+        return (n / 1000).toLocaleString('vi-VN', {maximumFractionDigits:3}) + 'k';
+      return n.toLocaleString('vi-VN') + 'đ';
+    }
+    function mrvyShortReceiptMonthLabel(label) {
+      var m = String(label || '').match(/(?:Tháng\s*|T)(\d{1,2})\s*\/\s*(\d{4})/i);
+      if (!m) return String(label || 'Chưa rõ tháng');
+      return 'T' + Number(m[1]) + '/' + m[2].slice(-2);
+    }
+    function mrvyShortReceiptDate(value) {
+      var std = toStandardDateStr(value);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(std))
+        return std.slice(8,10) + '/' + std.slice(5,7) + '/' + std.slice(2,4);
+      return String(value || '-');
+    }
+    function mrvyCompactReceiptMonths(student, receipt, receiptIndex) {
+      // Đọc cùng ledger đang dùng cho nhãn Đã đủ / Thiếu / Dư trước đây.
+      var ledger = student ? mrvyFinanceReceiptLedger(student, receiptIndex) : null;
+      var parts = [];
+      if (ledger && Array.isArray(ledger.allocations)) {
+        parts = ledger.allocations.filter(function(a) { return a.amount > 0; }).map(function(a) {
+          var year = Math.floor((a.key - 1) / 12), month = a.key - year * 12;
+          var summary = 'T' + month + '/' + String(year).slice(-2) + ': ' + mrvyShortReceiptMoney(a.amount);
+          var full = 'Tháng ' + month + '/' + year + ': ' + formatMoney(a.amount) + ' đ';
+          if (a.fee > 0) {
+            var remain = Math.max(0, a.fee - a.paidAfter);
+            if (remain > 0) {
+              summary += ' (thiếu ' + mrvyShortReceiptMoney(remain) + ')';
+              full += ' - Thiếu ' + formatMoney(remain) + ' đ';
+            } else if (a.paidAfter > a.fee) {
+              summary += ' (dư ' + mrvyShortReceiptMoney(a.paidAfter - a.fee) + ')';
+              full += ' - Dư ' + formatMoney(a.paidAfter - a.fee) + ' đ';
+            } else {
+              summary += ' - Đủ';
+              full += ' - Đã đủ';
+            }
+            if (a.paidAfter !== a.amount) {
+              summary += ' · LK ' + mrvyShortReceiptMoney(a.paidAfter);
+              full += ' (lũy kế ' + formatMoney(a.paidAfter) + ' đ)';
+            }
+          }
+          return '<span class="mrvy-compact-month-part" title="' + mrvyReceiptHtmlEscape(full) + '">' +
+            mrvyReceiptHtmlEscape(summary) + '</span>';
+        });
+      }
+      if (!parts.length) {
+        var stored = mrvyReceiptStoredDetails(receipt);
+        parts = stored.months.map(function(label) {
+          return '<span class="mrvy-compact-month-part">' + mrvyReceiptHtmlEscape(mrvyShortReceiptMonthLabel(label)) + '</span>';
+        });
+      }
+      if (!parts.length) parts = ['<span class="text-slate-500">Chưa ghi tháng</span>'];
+      if (receipt && receipt.method === 'Quỹ còn dư') {
+        parts.push('<span class="mrvy-compact-month-part text-purple-700">Quỹ dư</span>');
+      }
+      return '<span class="mrvy-receipt-compact-months">' +
+        parts.join('<span class="mrvy-compact-month-divider">·</span>') + '</span>';
+    }
+
     function renderGuestFullStudentProfile(s, selectedMonth) {
       // Khách được xem thanh toán, biên nhận và điểm danh của học sinh đã chọn;
       // không hiển thị khối thông tin cá nhân chi tiết.
@@ -6078,58 +6180,34 @@ var editAttContext = { studentId: null, dateStr: null };
       });
       var tuitionRowsHtml = '';
       if (allStudentTuition.length === 0) {
-        tuitionRowsHtml = '<tr><td colspan="5" class="p-6 text-center text-slate-400 italic">Chưa có lịch sử đóng học phí</td></tr>';
+        tuitionRowsHtml = '<tr><td colspan="4" class="p-6 text-center text-slate-400 italic">Chưa có lịch sử đóng học phí</td></tr>';
       } else {
         tuitionRowsHtml = allStudentTuition.map(function(item, i) {
           var t = item.data;
-          var stored = mrvyReceiptMonthBreakdown(s, t, item.idx);
-          var fullReceiptBreakdown = mrvyFinanceReceiptBreakdown(s, t, item.idx);
           var methodStyle = 'bg-slate-100 text-slate-700 border border-slate-200';
           if (t.method === 'Chuyển khoản') methodStyle = 'bg-blue-50 text-blue-700 border border-blue-200';
           if (t.method === 'Tiền mặt') methodStyle = 'bg-amber-50 text-amber-800 border border-amber-200';
           if (t.method === 'Quỹ còn dư') methodStyle = 'bg-purple-100 text-purple-800 border border-purple-200';
-          var monthText = stored.months.length
-            ? stored.months.map(function(label) { return mrvyReceiptHtmlEscape(label); }).join(' <span class="text-slate-300 mx-1">•</span> ')
-            : '<span class="text-slate-500">Chưa ghi tháng trên phiếu</span>';
-          var splitText = stored.splits.length
-            ? '<div class="mt-1 flex flex-wrap gap-1.5">' +
-                stored.splits.map(function(part) {
-                  return '<span class="inline-flex gap-1 items-center rounded-md border border-blue-100 bg-blue-50/70 px-2 py-1 text-[11px] text-slate-700 whitespace-nowrap">' +
-                    mrvyReceiptHtmlEscape(part.month) + ': <b class="font-mono text-blue-900">' + formatMoney(part.amount) + ' đ</b></span>';
-                }).join('') + '</div>' +
-              '<div class="mt-1 text-[10px] leading-snug ' +
-                (stored.source === 'saved' ? 'text-slate-500' : 'text-amber-700') + '">' +
-                (stored.source === 'saved'
-                  ? 'Phân bổ đã ghi trên phiếu.'
-                  : 'Phân bổ tham khảo theo mức phí hiện tại; có thể đổi khi điều chỉnh học phí.') +
-              '</div>'
-            : (stored.months.length > 1
-              ? '<div class="mt-1 text-[10px] text-slate-500">Không có đủ chi tiết để tách chính xác số tiền.</div>'
-              : '');
+          var compactMonthText = mrvyCompactReceiptMonths(s, t, item.idx);
           var reserve = t.method === 'Quỹ còn dư';
-          var cash = t.method === 'Tiền mặt' || t.method === 'Chuyển khoản';
-          var paidNote = reserve
-            ? '<div class="text-[11px] text-purple-700 mt-1">Bù từ số tiền dư đã có, không phải khoản nộp mới.</div>'
-            : (!cash ? '<div class="text-[11px] text-amber-700 mt-1">Phương thức chưa được tính vào tổng thực thu.</div>' : '');
           var recordedClass = String(t.className || '').trim();
-          var classLine = recordedClass
-            ? '<div class="text-[11px] text-slate-500 mt-0.5">Lớp ghi trên phiếu: ' + mrvyReceiptHtmlEscape(recordedClass) + '</div>'
-            : '';
-          return '<tr class="border-b border-slate-100 hover:bg-slate-50 align-top">' +
-            '<td class="p-3 text-center font-bold text-slate-400">' + (i + 1) + '</td>' +
-            '<td class="p-3 font-medium text-slate-700 whitespace-nowrap">' + formatDateWithDay(t.date) + classLine + '</td>' +
-            '<td class="p-3 min-w-[220px]">' +
-              (fullReceiptBreakdown
-                ? '<div class="font-bold text-blue-900 leading-relaxed">' + mrvyReceiptHtmlEscape(fullReceiptBreakdown) + '</div>'
-                : (stored.splits.length ? splitText : '<div class="font-bold text-blue-900 leading-relaxed">' + monthText + '</div>' + splitText)) +
+          var compactMethod = t.method === 'Tiền mặt' ? 'Tiền mặt' :
+            (t.method === 'Chuyển khoản' ? 'CK' : (reserve ? 'Quỹ dư' : (t.method || '-')));
+          var methodTitle = (t.method || 'Chưa xác định') +
+            (reserve ? ' - Bù từ quỹ dư, không phải tiền nộp mới.' : '') +
+            (!hideViewerNotes && t.note ? ' - ' + t.note : '');
+          return '<tr class="border-b border-slate-100 hover:bg-slate-50">' +
+            '<td class="font-medium text-slate-700 whitespace-nowrap">' +
+              mrvyReceiptHtmlEscape(mrvyShortReceiptDate(t.date)) +
+              (recordedClass ? ' <span class="text-slate-400 text-[10px]">· ' + mrvyReceiptHtmlEscape(recordedClass) + '</span>' : '') +
             '</td>' +
-            '<td class="p-3 text-right font-mono font-black whitespace-nowrap ' + (reserve ? 'text-purple-700' : 'text-emerald-700') + '">' +
+            '<td class="mrvy-profile-months">' + compactMonthText + '</td>' +
+            '<td class="text-right font-mono font-black whitespace-nowrap ' + (reserve ? 'text-purple-700' : 'text-emerald-700') + '">' +
               formatMoney(t.amount) + ' đ' +
             '</td>' +
-            '<td class="p-3 min-w-[130px]">' +
-              '<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border ' + methodStyle + '">' + mrvyReceiptHtmlEscape(t.method || 'Chưa xác định') + '</span>' +
-              paidNote +
-              (!hideViewerNotes && t.note ? '<div class="text-[11px] text-slate-500 italic mt-1 break-words">' + mrvyReceiptHtmlEscape(t.note) + '</div>' : '') +
+            '<td class="mrvy-profile-method">' +
+              '<span class="inline-flex items-center px-2 py-1 rounded-md text-[11px] font-bold border ' + methodStyle + '" title="' + mrvyReceiptHtmlEscape(methodTitle) + '">' +
+                mrvyReceiptHtmlEscape(compactMethod) + '</span>' +
             '</td>' +
           '</tr>';
         }).join('');
@@ -6212,18 +6290,16 @@ var editAttContext = { studentId: null, dateStr: null };
             '</h3>' +
             '<div class="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">Tổng tiền đã nộp: <b class="font-mono">' + formatMoney(profileRealCash) + ' đ</b></div>' +
           '</div>' +
-          '<p class="text-[11px] leading-relaxed text-slate-600">Mỗi phiếu gộp hiển thị số tiền phân bổ theo từng tháng cùng trạng thái <b>Đã đủ / Thiếu / Dư</b> sau lần đóng. Trạng thái được đối chiếu theo mức phí đang cấu hình nên có thể thay đổi khi điều chỉnh học phí cũ. Công nợ và quỹ dư cộng dồn xem ở mục học phí phía trên.</p>' +
           (profileReserveUsed > 0 ?
             '<div class="text-[11px] text-purple-800 bg-purple-50 border border-purple-100 px-3 py-2 rounded-lg">Tổng phiếu sử dụng quỹ dư: <b>' + formatMoney(profileReserveUsed) + ' đ</b> (không cộng vào tổng tiền đã nộp).</div>' : '') +
           '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:205px;overscroll-behavior:contain;">' +
-            '<table class="w-full min-w-[690px] text-left border-collapse text-xs">' +
+            '<table class="mrvy-profile-receipt-table text-left text-xs">' +
               '<thead>' +
                 '<tr class="bg-slate-100 text-slate-600 uppercase font-bold sticky top-0 z-10">' +
-                  '<th class="p-2.5 text-center w-10">STT</th>' +
-                  '<th class="p-2.5">Ngày thu</th>' +
-                  '<th class="p-2.5">Đóng cho tháng / tình trạng</th>' +
-                  '<th class="p-2.5 text-right">Giá trị phiếu</th>' +
-                  '<th class="p-2.5">Hình thức</th>' +
+                  '<th>Ngày · lớp</th>' +
+                  '<th>Tháng / trạng thái</th>' +
+                  '<th class="text-right">Số tiền</th>' +
+                  '<th>Hình thức</th>' +
                 '</tr>' +
               '</thead>' +
               '<tbody>' + tuitionRowsHtml + '</tbody>' +
@@ -6625,7 +6701,7 @@ var editAttContext = { studentId: null, dateStr: null };
       });
 
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-400 font-medium">Không có phiếu thu nào lập trong ' + filterMonthStr + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-slate-400 font-medium">Không có phiếu thu nào lập trong ' + filterMonthStr + '</td></tr>';
         return;
       }
 
@@ -6642,7 +6718,7 @@ var editAttContext = { studentId: null, dateStr: null };
         var detailStudent = (getActiveStudents() || []).find(function(s) {
           return checkMatchStudent(s.id, t.studentId);
         });
-        var detailLine = detailStudent ? mrvyFinanceReceiptBreakdown(detailStudent, t, item.originalIndex) : '';
+        var compactDetailLine = mrvyCompactReceiptMonths(detailStudent, t, item.originalIndex);
         if (detailStudent) {
           displayFullName = mrvyTuitionStudentNameHtml(detailStudent) +
             (dynamicClass ? ' (' + dynamicClass + ')' : '');
@@ -6652,14 +6728,16 @@ var editAttContext = { studentId: null, dateStr: null };
         if (t.method === 'Quỹ còn dư') methodStyle = 'bg-purple-100 text-purple-808 border border-purple-300 font-bold';
 
         return '<tr class="hover:bg-slate-50 transition border-b border-slate-100">' +
-          '<td class="p-2.5 text-slate-500 font-medium whitespace-nowrap">' + formatDateWithDay(t.date) + '</td>' +
-          '<td class="p-2.5 font-mono font-bold text-emerald-808">' + studentCode + '</td>' +
-          '<td class="p-2.5 font-bold text-slate-800">' + displayFullName + '</td>' +  // Hiển thị tên kèm lớp ở đây
-          '<td class="p-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap">' + formatMoney(t.amount) + ' đ</td>' +
-          '<td class="p-2.5"><span class="px-2 py-0.5 rounded text-[11px] ' + methodStyle + '">' + t.method + '</span></td>' +
-          '<td class="p-2.5 text-indigo-700 font-semibold whitespace-normal">' + mrvyReceiptHtmlEscape(detailLine || t.month || '-') + '</td>' +
-          '<td class="p-2.5 text-slate-400 italic">' + (t.note || '-') + '</td>' +
-          '<td class="p-2.5 text-right whitespace-nowrap"><button onclick="openReceiptModal(' + item.originalIndex + ')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold px-2 py-1 rounded text-[11px] transition shadow-sm"><i class="fa-solid fa-print mr-1"></i> In phiếu</button></td>' +
+          '<td class="text-slate-500 font-medium whitespace-nowrap">' + mrvyReceiptHtmlEscape(mrvyShortReceiptDate(t.date)) + '</td>' +
+          '<td class="mrvy-admin-name font-bold text-slate-800 whitespace-nowrap">' + displayFullName +
+            ' <span class="text-slate-400 text-[10px] font-mono">· ' + mrvyReceiptHtmlEscape(studentCode) + '</span></td>' +
+          '<td class="font-mono font-bold text-emerald-700 whitespace-nowrap">' + formatMoney(t.amount) + ' đ</td>' +
+          '<td class="mrvy-admin-months">' + compactDetailLine + '</td>' +
+          '<td><span class="px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ' + methodStyle + '">' + mrvyReceiptHtmlEscape(t.method || '-') + '</span></td>' +
+          '<td class="mrvy-admin-note text-slate-500 italic">' +
+            '<span class="block truncate max-w-[190px]" title="' + mrvyReceiptHtmlEscape(t.note || '') + '">' + mrvyReceiptHtmlEscape(t.note || '-') + '</span>' +
+          '</td>' +
+          '<td class="text-right whitespace-nowrap"><button onclick="openReceiptModal(' + item.originalIndex + ')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold px-2 py-1 rounded text-[11px] transition shadow-sm"><i class="fa-solid fa-print mr-1"></i> In phiếu</button></td>' +
         '</tr>';
       }).join('');
 
@@ -8799,20 +8877,29 @@ function exportTuitionExcel() {
         var totalPresentCount = groups['Có mặt'].length + makeUpCount;
         var blocksHtml = [];
 
-        // 1. CỘT CÓ MẶT: học bù hiện thành khung tím riêng, không cộng vào số chính khóa.
+        // 1. CỘT CÓ MẶT: tách học lớp chính và học bù thành hai nhóm nhỏ, đếm chung ở tiêu đề.
         if (totalPresentCount > 0) {
-          var presentTitle = '🟢 Có mặt (' + groups['Có mặt'].length + ')';
-          var makeUpSectionHtml = makeUpCount > 0
-            ? '<div style="display:block !important;width:100% !important;box-sizing:border-box !important;margin-top:9px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:10px;padding:8px 8px 2px 8px;">' +
-                '<div style="font-weight:800;color:#6b21a8;font-size:11.5px;margin-bottom:6px;">🟣 Học bù (' + makeUpCount + ') · Có ghi lớp gốc</div>' +
+          var presentSubSections = [];
+          if (groups['Có mặt'].length > 0) {
+            presentSubSections.push(
+              '<div style="display:block !important;width:100% !important;box-sizing:border-box !important;background:#f0fdf4;padding:' + (isMobile ? '8px 6px 2px 6px' : '10px 10px 4px 10px') + ';border-radius:10px;border:1px solid #a7f3d0;margin-bottom:8px;">' +
+                '<div style="font-weight:700;color:#065f46;font-size:11.5px;margin-bottom:6px;">🟢 Học lớp chính (' + groups['Có mặt'].length + ')</div>' +
+                '<div style="display:block !important;width:100% !important;">' + groups['Có mặt'].join('') + '</div>' +
+              '</div>'
+            );
+          }
+          if (makeUpCount > 0) {
+            presentSubSections.push(
+              '<div style="display:block !important;width:100% !important;box-sizing:border-box !important;background:#faf5ff;padding:' + (isMobile ? '8px 6px 2px 6px' : '10px 10px 4px 10px') + ';border-radius:10px;border:1px solid #d8b4fe;margin-bottom:8px;">' +
+                '<div style="font-weight:700;color:#6b21a8;font-size:11.5px;margin-bottom:6px;">🟣 Học bù (' + makeUpCount + ')</div>' +
                 '<div style="display:block !important;width:100% !important;">' + groups['Học bù'].join('') + '</div>' +
               '</div>'
-            : '';
+            );
+          }
           blocksHtml.push(
             '<div style="flex:1 1 320px;min-width:0;width:100%;box-sizing:border-box;background:#ecfdf5;padding:' + (isMobile ? '8px 6px' : '14px') + ';border-radius:14px;border:1px solid #bbf7d0;">' +
-              '<div style="font-weight:700;color:#065f46;border-bottom:1px solid #bbf7d0;padding-bottom:6px;margin-bottom:8px;font-size:12.5px;">' + presentTitle + '</div>' +
-              '<div style="display:block !important;width:100% !important;">' + groups['Có mặt'].join('') + '</div>' +
-              makeUpSectionHtml +
+              '<div style="font-weight:700;color:#065f46;border-bottom:1px solid #bbf7d0;padding-bottom:6px;margin-bottom:8px;font-size:12.5px;">🟢 Có mặt (' + totalPresentCount + ')</div>' +
+              '<div style="display:block !important;width:100% !important;">' + presentSubSections.join('') + '</div>' +
             '</div>'
           );
         }
