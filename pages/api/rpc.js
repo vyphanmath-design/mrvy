@@ -860,6 +860,35 @@ export default async function handler(req, res) {
         return res.json({result:{success:true,message:'Đã đặt lại mật khẩu mặc định 123.'}});
       }
 
+      case 'getPublicStudentDirectory': {
+        const students = [];
+        for (let offset = 0;;offset += 1000) {
+          const {data,error} = await supabase.from('hoc_sinh')
+            .select('ma_hs,ho_va_ten,truong_khoi,lop,sdt_hs,sdt_phu_huynh,trang_thai,ghi_chu')
+            .order('id',{ascending:true}).range(offset,offset+999);
+          if (error) throw new Error('Không tải được danh sách tra cứu: ' + error.message);
+          if (!Array.isArray(data)) throw new Error('Danh sách tra cứu không hợp lệ');
+          for (let i = 0; i < data.length; i++) {
+            const row = data[i];
+            if (studentInactive_(row)) continue;
+            let code = String(row.ma_hs || '').trim().replace(/'/g,'');
+            if (!code) code = ('000' + (offset+i+1)).slice(-3);
+            students.push({
+              id:code,
+              name:String(row.ho_va_ten || '').trim(),
+              grade:String(row.truong_khoi || 'Khối 6').trim(),
+              className:String(row.lop || '').trim(),
+              phone:formatPhone(row.sdt_hs),
+              parentPhone:formatPhone(row.sdt_phu_huynh),
+              statusNghi:''
+            });
+          }
+          if (data.length < 1000) break;
+        }
+        res.setHeader('Cache-Control','no-store');
+        return res.json({result:students});
+      }
+
       case 'getInitialData': {
         const [token] = args;
         const data = await getInitialData(supabase, token);
