@@ -348,6 +348,53 @@
     @media (max-width: 767px) {
       .mrvy-student-search { width: 100%; order: -1; }
     }
+
+    #tab-hocsinh { --mrvy-accent: #059669; }
+    #studentSubTabHeader > button {
+      min-height: 38px; padding: 9px 17px; border-radius: 12px;
+      border: 1px solid #e2e8f0; box-shadow: 0 1px 2px rgba(15,23,42,.04);
+    }
+    #studentSubTabHeader > button.bg-emerald-600 { border-color: #059669; }
+    #stuSubTabRegisterPanel, #stuSubTabListPanel, #dirCardStudentTab > div {
+      box-shadow: 0 4px 18px rgba(15,23,42,.045);
+    }
+    #stuSubTabRegisterPanel { overflow: visible; }
+    .mrvy-registration-heading { background: linear-gradient(90deg,rgba(236,253,245,.9),rgba(255,255,255,0)); border-radius: 12px; padding: 12px; }
+    #stuSubTabRegisterPanel input:not([type="hidden"]),
+    #stuSubTabRegisterPanel select {
+      border-color: #dbe3ec; border-radius: 10px; min-height: 38px;
+      background-color: white; transition: box-shadow .15s, border-color .15s;
+    }
+    #stuSubTabRegisterPanel input:focus, #stuSubTabRegisterPanel select:focus {
+      outline: none; border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.12);
+    }
+    #stuSubTabRegisterPanel label { font-size: 12px; color:#334155; }
+    #stuSubTabRegisterPanel form > div:last-child button { min-height: 38px; border-radius: 10px; }
+    #queuedStudentsBox:not(.hidden) { border-radius: 12px; padding: 15px; background:#f8fafc; border: 1px solid #e2e8f0; margin-top: 18px; }
+    #dirCardStudentTab > div { border-radius: 16px; margin-bottom: 14px; }
+    #dirCardStudentTab table { width: 100%; }
+    #dirCardStudentTab tbody tr:hover { background:#ecfdf5; }
+    #dirCardStudentTab td { padding-top: 9px; padding-bottom: 9px; }
+    .mrvy-student-list-heading { align-items: stretch; }
+    .mrvy-student-list-controls { gap: 8px; }
+    .mrvy-student-list-controls > button,
+    .mrvy-student-list-heading > button { min-height: 36px; border-radius: 10px; white-space: nowrap; }
+    .mrvy-student-list-controls select { border-color:#cbd5e1; border-radius:10px; min-height: 36px; }
+    #mrvyArchivedBtn { margin-left: 0; flex-shrink:0; align-self: center; }
+    #mrvyClassTools { border-radius: 12px; }
+    .mrvy-student-table-wrap table { min-width: 1020px; }
+    .mrvy-student-table-wrap thead th { position: sticky; top: 0; z-index: 1; }
+    .mrvy-student-table-wrap tbody tr:hover { background-color:#f0fdf4; }
+    @media (max-width: 1023px) {
+      .mrvy-student-list-controls { justify-content: flex-start; }
+      #mrvyArchivedBtn { align-self: flex-start; }
+    }
+    @media (max-width: 767px) {
+      #studentSubTabHeader > button { flex: 1; justify-content: center; }
+      .mrvy-student-list-controls > .mrvy-student-search { flex-basis: 100%; }
+      #stuSubTabRegisterPanel { padding: 14px; }
+      #dirCardStudentTab table { min-width: 540px; }
+    }
 </style>
 </head>
 <body class="h-screen flex flex-col overflow-hidden select-none bg-[#0b2447]">
@@ -616,7 +663,7 @@
     <!-- TAB 1: HỌC SINH -->
       <div id="tab-hocsinh" class="tab-content admin-only space-y-6">
         <!-- THANH CHỌN 2 TAB TRÁI - PHẢI GIỐNG ĐIỂM DANH -->
-        <div id="studentSubTabHeader" class="flex items-center gap-2 border-b pb-2">
+        <div id="studentSubTabHeader" class="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
           <button type="button" onclick="switchStudentSubTab('list')" id="subTabStuList" class="px-4 py-2 rounded-xl text-xs font-bold transition bg-emerald-600 text-white shadow-sm flex items-center gap-2">
             <i class="fa-solid fa-users"></i> Học Sinh
           </button>
@@ -626,9 +673,9 @@
         </div>
 
         <!-- PANEL PHẢI: ĐĂNG KÝ HỌC SINH MỚI (MẶC ĐỊNH ẨN) -->
-        <div id="stuSubTabRegisterPanel" class="hidden bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-          <div class="flex items-center justify-between mb-4 pb-2 border-b">
-            <h2 class="font-bold text-brand-dark flex items-center gap-2">
+        <div id="stuSubTabRegisterPanel" class="hidden bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200">
+          <div class="mrvy-registration-heading flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-emerald-100">
+            <h2 class="font-black text-brand-dark text-sm sm:text-base flex items-center gap-2">
               <i class="fa-solid fa-user-plus text-emerald-600"></i> Đăng Ký Học Sinh Mới
             </h2>
             <span id="queueCountBadge" class="hidden bg-purple-100 text-purple-800 text-xs font-bold px-2.5 py-1 rounded-full border border-purple-200">
@@ -636,8 +683,8 @@
             </span>
           </div>
 
-          <form onsubmit="event.preventDefault(); addStudentToQueue();" class="space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          <form onsubmit="event.preventDefault(); addStudentToQueue();" class="mrvy-registration-form space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Họ và Tên (*)</label>
                 <input type="text" id="stuName" required placeholder="Nhập tên..." class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-emerald-500">
@@ -677,7 +724,7 @@
                 <datalist id="listReferrerStudents"></datalist>
                 <input type="hidden" id="stuReferrer">
               </div>
-              <div>
+              <div class="sm:col-span-2 xl:col-span-4">
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Ghi Chú</label>
                 <input type="text" id="stuNote" placeholder="Ghi chú thêm..." class="w-full px-3 py-2 text-sm border rounded-lg">
               </div>
@@ -707,14 +754,14 @@
         </div>
 
         <!-- PANEL TRÁI: DANH SÁCH HỌC SINH (MẶC ĐỊNH HIỂN THỊ) -->
-        <div id="stuSubTabListPanel" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b">
-            <div class="flex items-center gap-2">
-              <h2 class="font-bold text-brand-dark">Danh Sách Học Sinh</h2>
+        <div id="stuSubTabListPanel" class="bg-white p-3 sm:p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+          <div class="mrvy-student-list-heading flex flex-col md:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div class="flex items-center gap-2 shrink-0">
+              <h2 class="font-black text-brand-dark text-sm sm:text-base">Danh Sách Học Sinh</h2>
               <span id="studentCountBadge" class="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full">0 Học Sinh</span>
             </div>
             
-            <div class="flex flex-wrap items-center justify-end gap-2 flex-1 min-w-0">
+            <div class="mrvy-student-list-controls flex flex-wrap items-center justify-end gap-2 flex-1 min-w-0">
               <button onclick="exportStudentExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition flex items-center gap-1.5">
                 <i class="fa-solid fa-file-excel"></i> Xuất Excel
               </button>
@@ -742,7 +789,7 @@
             </div>
           </div>
           
-          <div class="overflow-x-auto">
+          <div class="mrvy-student-table-wrap overflow-x-auto rounded-xl border border-slate-100">
             <table class="w-full text-left border-collapse text-xs">
               <thead>
                 <tr class="bg-slate-100/80 text-slate-600 uppercase font-semibold">
@@ -4952,6 +4999,8 @@ function getStudentDebtDetails(student, targetMonthStr) {
       }
       if (panelList) panelList.classList.toggle('hidden', tab !== 'list');
       if (panelReg) panelReg.classList.toggle('hidden', tab !== 'register');
+      var classDirectory = document.getElementById('dirCardStudentTab');
+      if (classDirectory) classDirectory.classList.toggle('hidden', tab !== 'list');
       if (tab === 'list' && typeof renderStudentsTable === 'function') renderStudentsTable();
     }
 
@@ -11832,6 +11881,7 @@ function applyGuestStudentLock() {
           stuPanel.parentNode.insertBefore(dirStu, stuPanel);
         }
         dirStu.innerHTML = buildClassDirectoryCardHtml('studentTab', true, true);
+        dirStu.classList.toggle('hidden', stuPanel.classList.contains('hidden'));
         renderSelectedClassTools(activeClassSelection.studentTab);
       }
 
