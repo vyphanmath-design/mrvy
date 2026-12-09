@@ -4145,7 +4145,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
       google.script.run
         .withSuccessHandler(handleSuccess)
         .withFailureHandler(handleFailure)
-        .getInitialData(requestToken);
+        .getInitialData(requestToken, currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST' ? selectedGuestStudentId : null);
     }
     if (prefetchedDataPromise && typeof prefetchedDataPromise.then === 'function') {
       prefetchedDataPromise.then(function(data) {
@@ -5408,7 +5408,11 @@ var editAttContext = { studentId: null, dateStr: null };
         google.script.run
           .withSuccessHandler(resolve)
           .withFailureHandler(reject)
-          .getInitialData(token);
+          .getInitialData(token, (function() {
+            try { var u = JSON.parse(sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser') || 'null');
+              return u && String(u.role || '').toUpperCase() === 'GUEST' ? (sessionStorage.getItem('lockedGuestStuId') || localStorage.getItem('lockedGuestStuId') || null) : null;
+            } catch (e) { return null; }
+          })());
       });
       promise.catch(function() {});
       _startupDataRequest = { token: token, promise: promise };
