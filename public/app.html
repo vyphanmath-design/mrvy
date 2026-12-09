@@ -1545,7 +1545,7 @@
   </div>
 
   <!-- MODALS -->
-  <div id="receiptModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div id="receiptModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[1400] flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border w-full max-w-lg overflow-hidden flex flex-col max-h-[95vh]">
 
 <div id="printableReceipt" class="p-6 space-y-4 font-sans bg-white overflow-y-auto w-full">
@@ -2400,6 +2400,7 @@
       document.getElementById('recQrContainer').classList.add('hidden');
       document.getElementById('recFooterSign').classList.remove('hidden');
 
+      if (typeof mrvyFeePopupIsOpen === 'function' && mrvyFeePopupIsOpen()) closeQuickFeePopup();
       document.getElementById('receiptModal').classList.remove('hidden');
     }
 
@@ -2540,6 +2541,7 @@
 
       document.getElementById('recQrContainer').classList.remove('hidden');
       document.getElementById('recFooterSign').classList.add('hidden');
+      if (typeof mrvyFeePopupIsOpen === 'function' && mrvyFeePopupIsOpen()) closeQuickFeePopup();
       document.getElementById('receiptModal').classList.remove('hidden');
     }
 
