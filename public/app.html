@@ -2258,6 +2258,7 @@
         if (overviewPanel) overviewPanel.classList.remove('hidden');
         renderAttendanceOverviewClass();
       } else if (isAdmin) {
+        if ((!appData.scheduleNote || !Object.keys(appData.scheduleNote.tkbData || {}).length) && !_mrvyTkbDirty) mrvyShowCachedTkb();
         switchTab('tab-lichday');
       } else {
         // Trợ giảng mở mặc định tab Học sinh
@@ -4051,6 +4052,57 @@ function getStudentDebtDetails(student, targetMonthStr) {
       return 'Tháng ' + curMonth + '/' + curYear;
     }
 
+    var _mrvyTkbDirty = false;
+    var _mrvyDeferredRenderId = 0;
+    function mrvyTkbCacheKey() {
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') return '';
+      return 'mrvy_tkb_preview_v1_' + String(currentUser.username || '').trim().toLowerCase();
+    }
+    function mrvyRememberTkb(scheduleNote) {
+      var key = mrvyTkbCacheKey();
+      if (!key || !scheduleNote || !scheduleNote.tkbData) return;
+      try {
+        localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), tkbData: scheduleNote.tkbData }));
+      } catch (e) {}
+    }
+    function mrvyShowCachedTkb() {
+      var key = mrvyTkbCacheKey();
+      if (!key || _mrvyTkbDirty) return;
+      try {
+        var saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (!saved || !saved.tkbData || typeof saved.tkbData !== 'object' || Array.isArray(saved.tkbData)) return;
+        if (!appData.scheduleNote) appData.scheduleNote = { tkbData: {}, noteTruong: [], noteNha: [], customStats: [] };
+        appData.scheduleNote.tkbData = saved.tkbData;
+        renderFullTKBTable();
+      } catch (e) {}
+    }
+    function mrvyScheduleNoncriticalViews() {
+      var job = ++_mrvyDeferredRenderId;
+      var role = currentUser ? String(currentUser.role || '').toUpperCase() : '';
+      if (role === 'GUEST' || role === 'STUDENT') {
+        setTimeout(function() {
+          if (job !== _mrvyDeferredRenderId || !currentUser) return;
+          try { initMonthDropdown(); } catch (e) { console.error(e); }
+          try { renderAttendanceOverviewClass(); } catch (e) { console.error(e); }
+          try { applyGuestStudentLock(); } catch (e) { console.error(e); }
+        }, 0);
+        return;
+      }
+      setTimeout(function() {
+        if (job !== _mrvyDeferredRenderId || !currentUser) return;
+        try { initAllDropdowns(); } catch (e) { console.error(e); }
+        setTimeout(function() {
+          if (job !== _mrvyDeferredRenderId || !currentUser) return;
+          try { populateFeeStudentSelect(); } catch (e) { console.error(e); }
+          try { renderPostsList(); } catch (e) { console.error(e); }
+          try { updateExpenseTotals(0); } catch (e) { console.error(e); }
+        }, 0);
+      }, 80);
+    }
+    document.addEventListener('input', function(e) {
+      var el = e.target;
+      if (el && el.closest && el.closest('#tblFullTKBBody')) _mrvyTkbDirty = true;
+    });
     var _syncDataSequence = 0;
     function syncData(prefetchedDataPromise) {
   var icon = document.getElementById('syncIcon');
@@ -4072,10 +4124,12 @@ function getStudentDebtDetails(student, targetMonthStr) {
           applyRolePermissions();
         }
         appData = data;
+        mrvyRememberTkb(data.scheduleNote);
         if (data.avatarUrl && data.avatarUrl.length > 20) localStorage.setItem('teacherAvatar', data.avatarUrl);
         setAllAvatars(data.avatarUrl);
         initAttendanceState(getActiveStudents());
-        renderAllViews();
+        if (!_mrvyTkbDirty && currentUser && String(currentUser.role || '').toUpperCase() === 'ADMIN') renderFullTKBTable();
+        mrvyScheduleNoncriticalViews();
         showToast('Đã đồng bộ dữ liệu mới nhất!');
       } else {
         showToast('Không nhận được dữ liệu từ máy chủ. Vui lòng đồng bộ lại.', true);
@@ -7319,6 +7373,12 @@ var editAttContext = { studentId: null, dateStr: null };
 
    function clearAllSavedAuthSession() {
       // 1. Xóa sạch mọi khóa lưu trữ phiên đăng nhập trên thiết bị
+      try {
+        var oldTkbKey = mrvyTkbCacheKey();
+        if (oldTkbKey) localStorage.removeItem(oldTkbKey);
+      } catch (e) {}
+      _mrvyTkbDirty = false;
+      ++_mrvyDeferredRenderId;
       var keysToRemove = ['sessionToken', 'currentUser', 'lockedGuestStuId', 'guestTempToken'];
       keysToRemove.forEach(function(k) {
         sessionStorage.removeItem(k);
@@ -8528,6 +8588,8 @@ function exportTuitionExcel() {
         google.script.run
           .withSuccessHandler(function(data) {
             if (data) appData = data;
+            mrvyRememberTkb({tkbData: payload.tkbData});
+            _mrvyTkbDirty = false;
             if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu';
             showToast('Đã lưu Thời Khóa Biểu & Ghi chú lên Sheet thành công!');
           })
@@ -8562,7 +8624,6 @@ function exportTuitionExcel() {
         dateInput.value = new Date().toISOString().split('T')[0];
       }
       checkSessionOnLoad();
-      initAllDropdowns();
     });
 
     var currentOverviewMode = 'student';
