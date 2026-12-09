@@ -5444,7 +5444,6 @@ var editAttContext = { studentId: null, dateStr: null };
             var list = [];
             if (data && Array.isArray(data.students)) {
               list = data.students;
-              appData = data;
             } else if (Array.isArray(data)) {
               list = data;
             }
@@ -5453,7 +5452,7 @@ var editAttContext = { studentId: null, dateStr: null };
             resolve(list);
           })
           .withFailureHandler(function() { resolve([]); })
-          .getInitialData(existingToken);
+          .getPublicStudentDirectory();
       });
       return _guestPreloadPromise.finally(function() { _guestPreloadPromise = null; });
     }
