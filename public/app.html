@@ -299,39 +299,54 @@
     }
     .mrvy-receipt-compact-months .mrvy-compact-month-part { display:inline-block; white-space:nowrap; }
     .mrvy-receipt-compact-months .mrvy-compact-month-divider { color:#cbd5e1; font-weight:400; }
-    .mrvy-profile-receipts-scroll { width: 100%; }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table {
-      width: 100%; min-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px;
+      min-width: 580px; width: 100%; border-collapse: collapse; font-size: 12px;
     }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th,
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td {
-      padding: 9px 10px; vertical-align: middle; line-height: 1.35;
+      white-space:nowrap; padding: 9px 10px; vertical-align:middle; line-height:1.35;
     }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th { font-size: 11px; }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th:nth-child(1),
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td:nth-child(1) {
-      width: 18%; min-width: 120px; white-space: nowrap;
-    }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th:nth-child(2),
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td:nth-child(2) {
-      width: 44%;
-    }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th:nth-child(3),
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td:nth-child(3) {
-      width: 20%; white-space: nowrap;
-    }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th:nth-child(4),
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td:nth-child(4) {
-      width: 18%; white-space: nowrap;
-    }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months { word-break: break-word; }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-method { text-align: left; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months { min-width: 180px; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-method { max-width: 128px; }
     @media (max-width: 768px) {
       #tuitionHistoryContainer { padding: 12px !important; }
       #tuitionHistoryContainer .mrvy-admin-receipt-table th,
       #tuitionHistoryContainer .mrvy-admin-receipt-table td { padding: 9px 8px; }
       .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th,
       .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td { padding: 9px 8px; }
+    }
+
+    .mrvy-student-search {
+      display: flex; align-items: center; position: relative;
+      width: clamp(230px, 22vw, 370px); max-width: 100%; min-width: 200px;
+      height: 38px; padding: 0 10px 0 13px; gap: 9px;
+      border: 1px solid #cbd5e1; border-radius: 12px;
+      background: linear-gradient(180deg, #fff, #f8fafc);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, .05);
+      transition: box-shadow .2s, border-color .2s;
+    }
+    .mrvy-student-search:focus-within {
+      border-color: #059669; box-shadow: 0 0 0 3px rgba(16, 185, 129, .12);
+      background: #fff;
+    }
+    .mrvy-student-search-icon { color: #059669; font-size: 13px; }
+    .mrvy-student-search input {
+      flex: 1; min-width: 0; width: 100%; border: 0; outline: none;
+      background: transparent; font-size: 12px; font-weight: 600; color: #0f172a;
+    }
+    .mrvy-student-search input::placeholder { color: #94a3b8; font-weight: 500; }
+    .mrvy-student-search input::-webkit-search-cancel-button { display: none; }
+    .mrvy-student-search-status { font-size: 11px; color: #64748b; white-space: nowrap; }
+    .mrvy-student-search-clear {
+      width: 23px; height: 23px; flex-shrink: 0; border-radius: 7px;
+      color: #64748b; background: #e2e8f0; display: flex;
+      align-items: center; justify-content: center; font-size: 11px;
+    }
+    .mrvy-student-search-clear.hidden { display: none; }
+    .mrvy-student-search-clear:hover { background: #cbd5e1; color: #334155; }
+    @media (max-width: 767px) {
+      .mrvy-student-search { width: 100%; order: -1; }
     }
 </style>
 </head>
@@ -699,7 +714,7 @@
               <span id="studentCountBadge" class="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full">0 Học Sinh</span>
             </div>
             
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center justify-end gap-2 flex-1 min-w-0">
               <button onclick="exportStudentExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition flex items-center gap-1.5">
                 <i class="fa-solid fa-file-excel"></i> Xuất Excel
               </button>
@@ -712,7 +727,12 @@
                 <i class="fa-solid fa-box-archive"></i> Chuyển kho <span id="bulkDeleteCount">0</span> HS
               </button>
 
-              <input type="text" id="searchStudent" oninput="renderStudentsTable()" placeholder="🔍 Tìm kiếm..." class="px-3 py-1.5 text-xs border rounded-lg w-40">
+              <div class="mrvy-student-search" role="search">
+                <i class="fa-solid fa-magnifying-glass mrvy-student-search-icon" aria-hidden="true"></i>
+                <input type="search" id="searchStudent" autocomplete="off" spellcheck="false" oninput="scheduleStudentTableSearch()" oncompositionstart="mrvyStudentSearchComposing=true" oncompositionend="mrvyStudentSearchComposing=false; scheduleStudentTableSearch()" placeholder="Tìm tên, mã HS, SĐT..." aria-label="Tìm kiếm học sinh">
+                <span id="mrvyStudentSearchStatus" class="mrvy-student-search-status" aria-live="polite"></span>
+                <button type="button" id="mrvyClearStudentSearch" class="mrvy-student-search-clear hidden" onclick="clearStudentTableSearch()" aria-label="Xóa nội dung tìm kiếm"><i class="fa-solid fa-xmark"></i></button>
+              </div>
               
               <select id="filterGrade" onchange="onGradeFilterChange()" class="px-3 py-1.5 text-xs border rounded-lg bg-white font-bold text-slate-700 grade-filter-options"></select>
               
@@ -1562,7 +1582,7 @@
   </div>
 
   <!-- MODALS -->
-  <div id="receiptModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div id="receiptModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[1400] flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border w-full max-w-lg overflow-hidden flex flex-col max-h-[95vh]">
 
 <div id="printableReceipt" class="p-6 space-y-4 font-sans bg-white overflow-y-auto w-full">
@@ -2275,6 +2295,7 @@
         if (overviewPanel) overviewPanel.classList.remove('hidden');
         renderAttendanceOverviewClass();
       } else if (isAdmin) {
+        if ((!appData.scheduleNote || !Object.keys(appData.scheduleNote.tkbData || {}).length) && !_mrvyTkbDirty) mrvyShowCachedTkb();
         switchTab('tab-lichday');
       } else {
         // Trợ giảng mở mặc định tab Học sinh
@@ -2417,6 +2438,7 @@
       document.getElementById('recQrContainer').classList.add('hidden');
       document.getElementById('recFooterSign').classList.remove('hidden');
 
+      if (typeof mrvyFeePopupIsOpen === 'function' && mrvyFeePopupIsOpen()) closeQuickFeePopup();
       document.getElementById('receiptModal').classList.remove('hidden');
     }
 
@@ -2557,6 +2579,7 @@
 
       document.getElementById('recQrContainer').classList.remove('hidden');
       document.getElementById('recFooterSign').classList.add('hidden');
+      if (typeof mrvyFeePopupIsOpen === 'function' && mrvyFeePopupIsOpen()) closeQuickFeePopup();
       document.getElementById('receiptModal').classList.remove('hidden');
     }
 
@@ -3845,6 +3868,36 @@ function getStudentDebtDetails(student, targetMonthStr) {
         .resetStudentPassword(sessionStorage.getItem('sessionToken'),studentId);
     }
 
+    var mrvyStudentSearchTimer = null;
+    var mrvyStudentSearchComposing = false;
+    function scheduleStudentTableSearch() {
+      var el = document.getElementById('searchStudent');
+      var clear = document.getElementById('mrvyClearStudentSearch');
+      var status = document.getElementById('mrvyStudentSearchStatus');
+      if (clear) clear.classList.toggle('hidden', !el || !el.value);
+      if (mrvyStudentSearchTimer !== null) clearTimeout(mrvyStudentSearchTimer);
+      if (mrvyStudentSearchComposing) return;
+      if (status) status.textContent = 'Đang nhập...';
+      mrvyStudentSearchTimer = setTimeout(function() {
+        mrvyStudentSearchTimer = null;
+        if (status) status.textContent = '';
+        renderStudentsTable();
+      }, 380);
+    }
+    function clearStudentTableSearch() {
+      var el = document.getElementById('searchStudent');
+      if (!el) return;
+      el.value = '';
+      if (mrvyStudentSearchTimer !== null) clearTimeout(mrvyStudentSearchTimer);
+      mrvyStudentSearchTimer = null;
+      var clear = document.getElementById('mrvyClearStudentSearch');
+      var status = document.getElementById('mrvyStudentSearchStatus');
+      if (clear) clear.classList.add('hidden');
+      if (status) status.textContent = '';
+      renderStudentsTable();
+      el.focus();
+    }
+
     function renderStudentsTable() {
       var tbody = document.getElementById('studentTableBody');
       if (!tbody) return;
@@ -4066,6 +4119,57 @@ function getStudentDebtDetails(student, targetMonthStr) {
       return 'Tháng ' + curMonth + '/' + curYear;
     }
 
+    var _mrvyTkbDirty = false;
+    var _mrvyDeferredRenderId = 0;
+    function mrvyTkbCacheKey() {
+      if (!currentUser || String(currentUser.role || '').toUpperCase() !== 'ADMIN') return '';
+      return 'mrvy_tkb_preview_v1_' + String(currentUser.username || '').trim().toLowerCase();
+    }
+    function mrvyRememberTkb(scheduleNote) {
+      var key = mrvyTkbCacheKey();
+      if (!key || !scheduleNote || !scheduleNote.tkbData) return;
+      try {
+        localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), tkbData: scheduleNote.tkbData }));
+      } catch (e) {}
+    }
+    function mrvyShowCachedTkb() {
+      var key = mrvyTkbCacheKey();
+      if (!key || _mrvyTkbDirty) return;
+      try {
+        var saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (!saved || !saved.tkbData || typeof saved.tkbData !== 'object' || Array.isArray(saved.tkbData)) return;
+        if (!appData.scheduleNote) appData.scheduleNote = { tkbData: {}, noteTruong: [], noteNha: [], customStats: [] };
+        appData.scheduleNote.tkbData = saved.tkbData;
+        renderFullTKBTable();
+      } catch (e) {}
+    }
+    function mrvyScheduleNoncriticalViews() {
+      var job = ++_mrvyDeferredRenderId;
+      var role = currentUser ? String(currentUser.role || '').toUpperCase() : '';
+      if (role === 'GUEST' || role === 'STUDENT') {
+        setTimeout(function() {
+          if (job !== _mrvyDeferredRenderId || !currentUser) return;
+          try { initMonthDropdown(); } catch (e) { console.error(e); }
+          try { renderAttendanceOverviewClass(); } catch (e) { console.error(e); }
+          try { applyGuestStudentLock(); } catch (e) { console.error(e); }
+        }, 0);
+        return;
+      }
+      setTimeout(function() {
+        if (job !== _mrvyDeferredRenderId || !currentUser) return;
+        try { initAllDropdowns(); } catch (e) { console.error(e); }
+        setTimeout(function() {
+          if (job !== _mrvyDeferredRenderId || !currentUser) return;
+          try { populateFeeStudentSelect(); } catch (e) { console.error(e); }
+          try { renderPostsList(); } catch (e) { console.error(e); }
+          try { updateExpenseTotals(0); } catch (e) { console.error(e); }
+        }, 0);
+      }, 80);
+    }
+    document.addEventListener('input', function(e) {
+      var el = e.target;
+      if (el && el.closest && el.closest('#tblFullTKBBody')) _mrvyTkbDirty = true;
+    });
     var _syncDataSequence = 0;
     function syncData(prefetchedDataPromise) {
   var icon = document.getElementById('syncIcon');
@@ -4087,10 +4191,12 @@ function getStudentDebtDetails(student, targetMonthStr) {
           applyRolePermissions();
         }
         appData = data;
+        mrvyRememberTkb(data.scheduleNote);
         if (data.avatarUrl && data.avatarUrl.length > 20) localStorage.setItem('teacherAvatar', data.avatarUrl);
         setAllAvatars(data.avatarUrl);
         initAttendanceState(getActiveStudents());
-        renderAllViews();
+        if (!_mrvyTkbDirty && currentUser && String(currentUser.role || '').toUpperCase() === 'ADMIN') renderFullTKBTable();
+        mrvyScheduleNoncriticalViews();
         showToast('Đã đồng bộ dữ liệu mới nhất!');
       } else {
         showToast('Không nhận được dữ liệu từ máy chủ. Vui lòng đồng bộ lại.', true);
@@ -4106,7 +4212,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
       google.script.run
         .withSuccessHandler(handleSuccess)
         .withFailureHandler(handleFailure)
-        .getInitialData(requestToken);
+        .getInitialData(requestToken, currentUser && String(currentUser.role || '').toUpperCase() === 'GUEST' ? selectedGuestStudentId : null);
     }
     if (prefetchedDataPromise && typeof prefetchedDataPromise.then === 'function') {
       prefetchedDataPromise.then(function(data) {
@@ -5369,7 +5475,11 @@ var editAttContext = { studentId: null, dateStr: null };
         google.script.run
           .withSuccessHandler(resolve)
           .withFailureHandler(reject)
-          .getInitialData(token);
+          .getInitialData(token, (function() {
+            try { var u = JSON.parse(sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser') || 'null');
+              return u && String(u.role || '').toUpperCase() === 'GUEST' ? (sessionStorage.getItem('lockedGuestStuId') || localStorage.getItem('lockedGuestStuId') || null) : null;
+            } catch (e) { return null; }
+          })());
       });
       promise.catch(function() {});
       _startupDataRequest = { token: token, promise: promise };
@@ -5405,7 +5515,6 @@ var editAttContext = { studentId: null, dateStr: null };
             var list = [];
             if (data && Array.isArray(data.students)) {
               list = data.students;
-              appData = data;
             } else if (Array.isArray(data)) {
               list = data;
             }
@@ -5414,7 +5523,7 @@ var editAttContext = { studentId: null, dateStr: null };
             resolve(list);
           })
           .withFailureHandler(function() { resolve([]); })
-          .getInitialData(existingToken);
+          .getPublicStudentDirectory();
       });
       return _guestPreloadPromise.finally(function() { _guestPreloadPromise = null; });
     }
@@ -6105,7 +6214,7 @@ var editAttContext = { studentId: null, dateStr: null };
           } else if (futureMonth) {
             statusBadge = '<span class="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">Chưa đến kỳ</span>';
           } else if (isMonthPaid) {
-            statusBadge = '<span class="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">Đã đủ theo cộng dồn</span>';
+            statusBadge = '';
           } else if (isAdmin) {
             statusBadge = '<button type="button" onclick="event.stopPropagation(); jumpToStudentTuitionReceipt(\'' + s.id + '\', \'' + mLabel + '\')" class="text-[11px] font-bold text-red-700 bg-red-100 hover:bg-red-200 px-2.5 py-0.5 rounded-md transition cursor-pointer flex items-center gap-1 shadow-2xs" title="Bấm để mở phần lập phiếu thu học phí cho học sinh này">' +
               'Còn thiếu ' + formatMoney(monthDebt) + ' đ <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>' +
@@ -6309,14 +6418,8 @@ var editAttContext = { studentId: null, dateStr: null };
           '</div>' +
           (profileReserveUsed > 0 ?
             '<div class="text-[11px] text-purple-800 bg-purple-50 border border-purple-100 px-3 py-2 rounded-lg">Tổng phiếu sử dụng quỹ dư: <b>' + formatMoney(profileReserveUsed) + ' đ</b> (không cộng vào tổng tiền đã nộp).</div>' : '') +
-          '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl bg-white" style="max-height:205px;overscroll-behavior:contain;">' +
+          '<div class="mrvy-profile-receipts-scroll overflow-auto border rounded-xl" style="max-height:205px;overscroll-behavior:contain;">' +
             '<table class="mrvy-profile-receipt-table text-left text-xs">' +
-              '<colgroup>' +
-                '<col style="width:18%">' +
-                '<col style="width:44%">' +
-                '<col style="width:20%">' +
-                '<col style="width:18%">' +
-              '</colgroup>' +
               '<thead>' +
                 '<tr class="bg-slate-100 text-slate-600 uppercase font-bold sticky top-0 z-10">' +
                   '<th>Ngày · lớp</th>' +
@@ -7340,6 +7443,12 @@ var editAttContext = { studentId: null, dateStr: null };
 
    function clearAllSavedAuthSession() {
       // 1. Xóa sạch mọi khóa lưu trữ phiên đăng nhập trên thiết bị
+      try {
+        var oldTkbKey = mrvyTkbCacheKey();
+        if (oldTkbKey) localStorage.removeItem(oldTkbKey);
+      } catch (e) {}
+      _mrvyTkbDirty = false;
+      ++_mrvyDeferredRenderId;
       var keysToRemove = ['sessionToken', 'currentUser', 'lockedGuestStuId', 'guestTempToken'];
       keysToRemove.forEach(function(k) {
         sessionStorage.removeItem(k);
@@ -8549,6 +8658,8 @@ function exportTuitionExcel() {
         google.script.run
           .withSuccessHandler(function(data) {
             if (data) appData = data;
+            mrvyRememberTkb({tkbData: payload.tkbData});
+            _mrvyTkbDirty = false;
             if (btn) btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Lưu';
             showToast('Đã lưu Thời Khóa Biểu & Ghi chú lên Sheet thành công!');
           })
@@ -8583,7 +8694,6 @@ function exportTuitionExcel() {
         dateInput.value = new Date().toISOString().split('T')[0];
       }
       checkSessionOnLoad();
-      initAllDropdowns();
     });
 
     var currentOverviewMode = 'student';
