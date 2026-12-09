@@ -20,13 +20,14 @@ function getSupabase() {
 }
 
 // --- HÀM VƯỢT GIỚI HẠN 1000 DÒNG CỦA SUPABASE (LẤY TOÀN BỘ 100% DỮ LIỆU) ---
-async function fetchAllRows(supabase, tableName, orderCol = 'id', ascending = true) {
+async function fetchAllRows(supabase, tableName, orderCol = 'id', ascending = true, studentId = null) {
   let allData = [];
   let from = 0;
   const step = 1000;
 
   while (true) {
     let query = supabase.from(tableName).select('*');
+    if (studentId !== null) query = query.eq('ma_hs', studentId);
     if (orderCol) {
       query = query.order(orderCol, { ascending });
     }
@@ -359,10 +360,13 @@ async function recordLeavePayment_(supabase, table, studentId, amount, user, pay
   return true;
 }
 
-async function getInitialData(supabase, token) {
+async function getInitialData(supabase, token, focusStudentId = null) {
   let serverRole = null;
   const sess = await verifySessionToken_(supabase, token);
   if (sess) serverRole = sess.role;
+  const focusedGuestId = sess && String(sess.role).toUpperCase() === 'GUEST' && focusStudentId != null
+    ? formatStudentId(focusStudentId) : null;
+  if (focusedGuestId !== null && !/^[0-9]{3}$/.test(focusedGuestId)) throw new Error('Mã học sinh tra cứu không hợp lệ');
 
   // Lấy toàn bộ dữ liệu ở tất cả các bảng (không bị cắt ở 1.000 dòng)
   const [
@@ -378,15 +382,15 @@ async function getInitialData(supabase, token) {
     classData
   ] = await Promise.all([
     fetchAllRows(supabase, 'cau_hinh', 'id', true),
-    fetchAllRows(supabase, 'hoc_sinh', 'id', true),
-    fetchAllRows(supabase, 'diem_danh', 'id', true),
-    fetchAllRows(supabase, 'hoc_phi', 'id', true),
+    fetchAllRows(supabase, 'hoc_sinh', 'id', true, focusedGuestId),
+    fetchAllRows(supabase, 'diem_danh', 'id', true, focusedGuestId),
+    fetchAllRows(supabase, 'hoc_phi', 'id', true, focusedGuestId),
     fetchAllRows(supabase, 'cong_no_xoa', 'id', true),
     fetchAllRows(supabase, 'bai_viet', 'id', false),
     fetchAllRows(supabase, 'lich_day', null, true),
-    fetchAllRows(supabase, 'diem_kiem_tra', 'id', true),
-    fetchAllRows(supabase, 'chi_phi', 'id', true),
-    fetchAllRows(supabase, 'mrvy_lich_su_chuyen_lop', 'id', true)
+    fetchAllRows(supabase, 'diem_kiem_tra', 'id', true, focusedGuestId),
+    focusedGuestId ? Promise.resolve([]) : fetchAllRows(supabase, 'chi_phi', 'id', true),
+    fetchAllRows(supabase, 'mrvy_lich_su_chuyen_lop', 'id', true, focusedGuestId)
   ]);
   const isAdmin=String(serverRole||'').toUpperCase()==='ADMIN';
   const [rateAudit,receiptAudit]=isAdmin ? await Promise.all([
@@ -890,8 +894,8 @@ export default async function handler(req, res) {
       }
 
       case 'getInitialData': {
-        const [token] = args;
-        const data = await getInitialData(supabase, token);
+        const [token, focusStudentId] = args;
+        const data = await getInitialData(supabase, token, focusStudentId);
         return res.json({ result: data });
       }
 
