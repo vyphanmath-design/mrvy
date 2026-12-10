@@ -395,7 +395,18 @@
       #stuSubTabRegisterPanel { padding: 14px; }
       #dirCardStudentTab table { min-width: 540px; }
     }
+    html.mrvy-restoring-guest #attSubTabOverviewPanel > div:first-child,
+    html.mrvy-guest-mode #attSubTabOverviewPanel > div:first-child { display: none !important; }
 </style>
+  <script>
+    try {
+      var mrvySavedUser = JSON.parse(sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser') || 'null');
+      var mrvySavedRole = String(mrvySavedUser && mrvySavedUser.role || '').toUpperCase();
+      if (mrvySavedRole === 'GUEST' && (sessionStorage.getItem('lockedGuestStuId') || localStorage.getItem('lockedGuestStuId')) && (sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken'))) {
+        document.documentElement.classList.add('mrvy-restoring-guest');
+      }
+    } catch (e) {}
+  </script>
 </head>
 <body class="h-screen flex flex-col overflow-hidden select-none bg-[#0b2447]">
 
@@ -2241,6 +2252,10 @@
         JSON.stringify(res.user)
       );
 
+      if (!selectedGuestStudentId) {
+        document.getElementById('loginScreen').classList.remove('hidden');
+        return;
+      }
       document.getElementById('loginScreen').classList.add('hidden');
 
       if (document.getElementById('headerUserName')) {
@@ -2279,6 +2294,7 @@
       var role = String(currentUser.role || '').toUpperCase();
       var isStudent = role === 'STUDENT';
       var isGuest = role === 'GUEST';
+      document.documentElement.classList.toggle('mrvy-guest-mode', isGuest);
       var isAdmin = role === 'ADMIN';
       
       // isStaff = Admin hoặc Trợ giảng (các tài khoản làm việc, không phải Học sinh hay Khách)
@@ -6538,7 +6554,9 @@ var editAttContext = { studentId: null, dateStr: null };
         });
         container.innerHTML = guestStudent
           ? renderGuestFullStudentProfile(guestStudent, selectedMonth)
-          : '<div class="bg-white p-7 rounded-2xl border text-center text-slate-600 font-semibold">Vui lòng chọn học sinh từ màn hình tra cứu để xem học phí, mã QR và thông tin học tập.</div>';
+          : (selectedGuestStudentId
+            ? '<div class="bg-white p-7 rounded-2xl border text-center text-slate-600 font-semibold">Đang tải thông tin học sinh...</div>'
+            : '<div class="bg-white p-7 rounded-2xl border text-center text-slate-600 font-semibold">Vui lòng chọn học sinh từ màn hình tra cứu để xem học phí, mã QR và thông tin học tập.</div>');
         return;
       }
 
@@ -7528,6 +7546,7 @@ var editAttContext = { studentId: null, dateStr: null };
       var token = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
       function finishLogout() {
         clearAllSavedAuthSession();
+        document.documentElement.classList.remove('mrvy-guest-mode', 'mrvy-restoring-guest');
         window.location.replace(window.location.pathname + window.location.search);
       }
 
@@ -10949,6 +10968,8 @@ function applyGuestStudentLock() {
       var isGuest = (role === 'GUEST');
       var isStudent = (role === 'STUDENT');
       var isViewer = isGuest || isStudent;
+      document.documentElement.classList.toggle('mrvy-guest-mode', isGuest);
+      document.documentElement.classList.toggle('mrvy-restoring-guest', !!(isGuest && selectedGuestStudentId));
       var searchInp = document.getElementById('overviewSearch');
       // Chỉ lấy đúng thẻ card trắng nhỏ chứa thanh lọc (nằm ngay trên #classOverviewContainer), tuyệt đối không lấy nhầm khung cha
       var overviewContainer = document.getElementById('classOverviewContainer');
@@ -11019,7 +11040,25 @@ function applyGuestStudentLock() {
         return;
       }
   
-      // 2. NẾU LÀ PHỤ HUYNH NHƯNG CHƯA CHỌN HỌC SINH -> HIỆN Ô TÌM KIẾM TO RÕ + HƯỚNG DẪN
+      if (isGuest && selectedGuestStudentId && !stu) {
+        if (filterTopBar) filterTopBar.style.display = 'none';
+        if (guideBanner) guideBanner.style.display = 'none';
+        if (navSidebar) navSidebar.style.display = '';
+        if (navBtnDiemDanh) navBtnDiemDanh.style.display = '';
+        if (navBtnHoSo) navBtnHoSo.style.display = '';
+        return;
+      }
+
+      // Guest search remains on the full-page login screen, never inside the attendance panel.
+      if (isGuest && !selectedGuestStudentId) {
+        if (filterTopBar) filterTopBar.style.display = 'none';
+        if (guideBanner) guideBanner.style.display = 'none';
+        var guestLoginScreen = document.getElementById('loginScreen');
+        if (guestLoginScreen) guestLoginScreen.classList.remove('hidden');
+        return;
+      }
+
+      // This legacy branch is retained for other roles; it is not used by guests.
       if (!stu) {
         if (navSidebar) navSidebar.style.display = 'none';
         if (navBtnDiemDanh) navBtnDiemDanh.style.display = 'none';
