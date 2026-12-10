@@ -289,16 +289,16 @@
     }
     #tuitionHistoryContainer .mrvy-admin-receipt-table th { font-size: 11px; }
     #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-name { min-width: 158px; }
-    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months { width: 465px; min-width: 465px; max-width: 465px; white-space: normal; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months { width: 1%; min-width: 0; max-width: 490px; white-space: normal; }
     #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-note { max-width: 190px; }
     .mrvy-receipt-compact-months {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 12px; row-gap: 5px; width: 100%; max-width: 100%;
+      display: inline-grid; grid-template-columns: repeat(2, max-content);
+      column-gap: 14px; row-gap: 3px; width: max-content; max-width: none;
       white-space: normal; color: #1e40af; font-size: 11.5px; font-weight: 700;
-      font-variant-numeric: tabular-nums; line-height: 1.45;
+      font-variant-numeric: tabular-nums; line-height: 1.35;
     }
     .mrvy-receipt-compact-months .mrvy-compact-month-part {
-      display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal;
+      display: block; white-space: nowrap;
     }
     .mrvy-receipt-compact-months .mrvy-compact-month-divider { display: none; }
     #tuitionHistoryContainer .mrvy-admin-receipt-table td.mrvy-admin-months,
@@ -322,9 +322,9 @@
     }
 
     @media (max-width: 768px) {
-      .mrvy-receipt-compact-months { grid-template-columns: minmax(0, 1fr); }
+      .mrvy-receipt-compact-months { grid-template-columns: repeat(2, max-content); }
       #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months {
-        min-width: 250px; width: 250px; max-width: 250px;
+        min-width: 0; width: 1%; max-width: 490px;
       }
       .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months {
         min-width: 230px; max-width: 320px;
