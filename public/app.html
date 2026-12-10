@@ -289,16 +289,20 @@
     }
     #tuitionHistoryContainer .mrvy-admin-receipt-table th { font-size: 11px; }
     #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-name { min-width: 158px; }
-    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months { min-width: 220px; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months { width: 465px; min-width: 465px; max-width: 465px; white-space: normal; }
     #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-note { max-width: 190px; }
     .mrvy-receipt-compact-months {
-      display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 7px;
-      white-space: nowrap; width: max-content; max-width: none;
-      color: #1e40af; font-size: 11.5px; font-weight: 700;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 12px; row-gap: 5px; width: 100%; max-width: 100%;
+      white-space: normal; color: #1e40af; font-size: 11.5px; font-weight: 700;
       font-variant-numeric: tabular-nums; line-height: 1.45;
     }
-    .mrvy-receipt-compact-months .mrvy-compact-month-part { display:inline-block; white-space:nowrap; }
-    .mrvy-receipt-compact-months .mrvy-compact-month-divider { color:#cbd5e1; font-weight:400; }
+    .mrvy-receipt-compact-months .mrvy-compact-month-part {
+      display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal;
+    }
+    .mrvy-receipt-compact-months .mrvy-compact-month-divider { display: none; }
+    #tuitionHistoryContainer .mrvy-admin-receipt-table td.mrvy-admin-months,
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td.mrvy-profile-months { white-space: normal; }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table {
       min-width: 580px; width: 100%; border-collapse: collapse; font-size: 12px;
     }
@@ -307,7 +311,7 @@
       white-space:nowrap; padding: 9px 10px; vertical-align:middle; line-height:1.35;
     }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th { font-size: 11px; }
-    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months { min-width: 180px; }
+    .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months { min-width: 340px; width: 46%; max-width: 480px; }
     .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-method { max-width: 128px; }
     @media (max-width: 768px) {
       #tuitionHistoryContainer { padding: 12px !important; }
@@ -315,6 +319,16 @@
       #tuitionHistoryContainer .mrvy-admin-receipt-table td { padding: 9px 8px; }
       .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table th,
       .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table td { padding: 9px 8px; }
+    }
+
+    @media (max-width: 768px) {
+      .mrvy-receipt-compact-months { grid-template-columns: minmax(0, 1fr); }
+      #tuitionHistoryContainer .mrvy-admin-receipt-table .mrvy-admin-months {
+        min-width: 250px; width: 250px; max-width: 250px;
+      }
+      .mrvy-profile-receipts-scroll .mrvy-profile-receipt-table .mrvy-profile-months {
+        min-width: 230px; max-width: 320px;
+      }
     }
 
     .mrvy-student-search {
@@ -3645,33 +3659,7 @@ function getStudentDebtDetails(student, targetMonthStr) {
         'title="Bấm để xem hồ sơ chi tiết">' + name + '</button>';
     }
 
-    function mrvyFinanceAuditEscape(v){
-      return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});
-    }
-    function mrvyRenderFinanceAudit(){
-      var tab=document.getElementById('tab-hocphi');
-      if(!tab)return;
-      var old=document.getElementById('mrvyFinanceAuditPanel');
-      if(!currentUser || String(currentUser.role||'').toUpperCase()!=='ADMIN'){
-        if(old)old.remove();return;
-      }
-      var panel=old||document.createElement('details');
-      if(!old){panel.id='mrvyFinanceAuditPanel';panel.className='bg-white rounded-2xl border border-slate-200 p-4 text-xs';tab.appendChild(panel);}
-      var a=((appData&&appData.rateAudit)||[]).slice(0,60);
-      var b=((appData&&appData.receiptAudit)||[]).slice(0,40);
-      var c=((appData&&appData.classTransitions)||[]).slice(-60).reverse();
-      var opened=panel.open;
-      panel.innerHTML='<summary class="cursor-pointer font-bold text-brand-dark">Nhật ký chuyển lớp, học phí & phiếu thu (Admin) · '+(a.length+b.length+c.length)+' mục gần nhất</summary>'+
-        '<div class="mt-3 space-y-2 max-h-80 overflow-y-auto custom-scrollbar">'+
-        a.map(function(r){return '<div class="border-b py-2">'+mrvyFinanceAuditEscape(r.thoi_diem)+' · '+mrvyFinanceAuditEscape(r.nguoi_sua)+' · '+mrvyFinanceAuditEscape(r.hanh_dong)+' '+mrvyFinanceAuditEscape(r.loai)+' '+mrvyFinanceAuditEscape(r.khoa)+' ('+mrvyFinanceAuditEscape(r.thang)+') · '+mrvyFinanceAuditEscape(r.muc_cu==null?'Chưa có':Number(r.muc_cu).toLocaleString('vi-VN'))+' → <b>'+mrvyFinanceAuditEscape(Number(r.muc_moi).toLocaleString('vi-VN'))+' đ</b></div>';}).join('')+
-        b.map(function(r){var old=r.du_lieu_cu||{},now=r.du_lieu_moi||{};return '<div class="border-b py-2 text-amber-800">'+mrvyFinanceAuditEscape(r.thoi_diem)+' · '+mrvyFinanceAuditEscape(r.nguoi_sua)+' · '+mrvyFinanceAuditEscape(r.hanh_dong)+' phiếu #'+mrvyFinanceAuditEscape(r.phieu_id)+' (HS '+mrvyFinanceAuditEscape(r.ma_hs)+'): '+mrvyFinanceAuditEscape(old.so_tien)+' → '+mrvyFinanceAuditEscape(now.so_tien==null?'Đã xóa':now.so_tien)+'</div>';}).join('')+
-        c.map(function(r){return '<div class="border-b py-2 text-indigo-800">'+mrvyFinanceAuditEscape(r.date)+' · HS '+mrvyFinanceAuditEscape(r.studentId)+' · Chuyển '+mrvyFinanceAuditEscape(r.oldClass)+' → '+mrvyFinanceAuditEscape(r.newClass)+' (học phí xác định theo lớp ngày đầu tháng)</div>';}).join('')+
-        '</div>';
-      panel.open=opened;
-    }
-
     function renderTuitionAll() {
-      mrvyRenderFinanceAudit();
       var filterGrade = document.getElementById('feeGradeFilter') ? document.getElementById('feeGradeFilter').value : 'NONE';
       var search = document.getElementById('feeSearch') ? document.getElementById('feeSearch').value.toLowerCase().trim() : '';
       var warningContainer = document.getElementById('debtWarningList');
@@ -6055,6 +6043,19 @@ var editAttContext = { studentId: null, dateStr: null };
         return std.slice(8,10) + '/' + std.slice(5,7) + '/' + std.slice(2,4);
       return String(value || '-');
     }
+    function mrvyReceiptHistoricalClassLabel(student, monthLabel) {
+      if (!student || !monthLabel) return '';
+      var currentClass = String(student.className || '').trim();
+      var studentId = formatStudentId(student.id);
+      var transitions = ((appData && appData.classTransitions) || []).filter(function(row) {
+        return formatStudentId(row.studentId) === studentId;
+      });
+      if (!transitions.length) return '';
+      var historical = mrvyGetFinanceClassAtMonth(student, monthLabel);
+      var effectiveClass = String(historical.className || '').trim();
+      if (!effectiveClass || effectiveClass.toLowerCase() === currentClass.toLowerCase()) return '';
+      return effectiveClass;
+    }
     function mrvyCompactReceiptMonths(student, receipt, receiptIndex) {
       // Đọc cùng ledger đang dùng cho nhãn Đã đủ / Thiếu / Dư trước đây.
       var ledger = student ? mrvyFinanceReceiptLedger(student, receiptIndex) : null;
@@ -6062,8 +6063,11 @@ var editAttContext = { studentId: null, dateStr: null };
       if (ledger && Array.isArray(ledger.allocations)) {
         parts = ledger.allocations.filter(function(a) { return a.amount > 0; }).map(function(a) {
           var year = Math.floor((a.key - 1) / 12), month = a.key - year * 12;
-          var summary = 'T' + month + '/' + String(year).slice(-2) + ': ' + mrvyShortReceiptMoney(a.amount);
-          var full = 'Tháng ' + month + '/' + year + ': ' + formatMoney(a.amount) + ' đ';
+          var allocationMonth = 'Tháng ' + month + '/' + year;
+          var oldClass = mrvyReceiptHistoricalClassLabel(student, allocationMonth);
+          var classSuffix = oldClass ? ' (' + oldClass + ')' : '';
+          var summary = 'T' + month + '/' + String(year).slice(-2) + classSuffix + ': ' + mrvyShortReceiptMoney(a.amount);
+          var full = allocationMonth + classSuffix + ': ' + formatMoney(a.amount) + ' đ';
           if (a.fee > 0) {
             var remain = Math.max(0, a.fee - a.paidAfter);
             if (remain > 0) {
@@ -6088,7 +6092,8 @@ var editAttContext = { studentId: null, dateStr: null };
       if (!parts.length) {
         var stored = mrvyReceiptStoredDetails(receipt);
         parts = stored.months.map(function(label) {
-          return '<span class="mrvy-compact-month-part">' + mrvyReceiptHtmlEscape(mrvyShortReceiptMonthLabel(label)) + '</span>';
+          var oldClass = mrvyReceiptHistoricalClassLabel(student, label);
+          return '<span class="mrvy-compact-month-part">' + mrvyReceiptHtmlEscape(mrvyShortReceiptMonthLabel(label) + (oldClass ? ' (' + oldClass + ')' : '')) + '</span>';
         });
       }
       if (!parts.length) parts = ['<span class="text-slate-500">Chưa ghi tháng</span>'];
@@ -6258,6 +6263,10 @@ var editAttContext = { studentId: null, dateStr: null };
             '</div>';
           }).join('');
 
+          var previousClass = mrvyReceiptHistoricalClassLabel(s, mLabel);
+          var previousClassBadge = previousClass
+            ? '<span class="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-md px-2 py-0.5" title="Lớp được áp dụng khi tính học phí tháng này">Lớp ' + mrvyReceiptHtmlEscape(previousClass) + '</span>'
+            : '';
           var monthRateItems = getStudentExpectedRateItemsByMonth(s, mLabel);
           var monthFee = monthRateItems.reduce(function(sum, item) { return sum + (Number(item.amount) || 0); }, 0);
           var monthKey = mrvyFinanceMonthKey(mLabel);
@@ -6310,6 +6319,7 @@ var editAttContext = { studentId: null, dateStr: null };
             '<div class="flex items-center justify-between border-b border-slate-200/80 pb-1.5 gap-2 flex-wrap">' +
               '<div class="flex items-center gap-2">' +
                 '<span class="font-black text-brand-dark text-xs uppercase hover:text-emerald-700"><i class="fa-regular fa-calendar-check text-emerald-600 mr-1"></i>' + mLabel + '</span>' +
+                previousClassBadge +
                 statusBadge +
               '</div>' +
               feeBadgeHtml +
@@ -7765,7 +7775,7 @@ var editAttContext = { studentId: null, dateStr: null };
         appData=data.data||data;
         if(typeof renderAllViews==='function')renderAllViews();
         if(typeof onDone==='function')onDone();
-        showToast('Đã lưu học phí và nhật ký thay đổi.');
+        showToast('Đã lưu học phí thành công.');
       }).withFailureHandler(function(err){
         if(button)button.disabled=false;
         showToast('Không thay đổi dữ liệu học phí: '+(err?.message||err),true);
