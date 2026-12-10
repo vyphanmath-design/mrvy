@@ -392,14 +392,6 @@ async function getInitialData(supabase, token, focusStudentId = null) {
     focusedGuestId ? Promise.resolve([]) : fetchAllRows(supabase, 'chi_phi', 'id', true),
     fetchAllRows(supabase, 'mrvy_lich_su_chuyen_lop', 'id', true, focusedGuestId)
   ]);
-  const isAdmin=String(serverRole||'').toUpperCase()==='ADMIN';
-  const [rateAudit,receiptAudit]=isAdmin ? await Promise.all([
-    supabase.from('mrvy_nhat_ky_muc_phi').select('id,loai,khoa,thang,muc_cu,muc_moi,hanh_dong,nguoi_sua,thoi_diem')
-      .order('id',{ascending:false}).limit(100),
-    supabase.from('mrvy_nhat_ky_phieu_thu').select('id,phieu_id,ma_hs,hanh_dong,du_lieu_cu,du_lieu_moi,nguoi_sua,thoi_diem')
-      .order('id',{ascending:false}).limit(100)
-  ]) : [{data:[],error:null},{data:[],error:null}];
-  if(rateAudit.error || receiptAudit.error) throw new Error('Không tải được nhật ký tài chính: '+(rateAudit.error||receiptAudit.error).message);
   // Kho nghỉ dài hạn - chỉ trả về cho Admin; không nhầm với danh sách nghỉ tạm thời.
   const archivedStudents = String(serverRole || '').toUpperCase() === 'ADMIN'
     ? (await readArchiveRows_(supabase)).map(mapArchiveStudent_) : [];
@@ -541,8 +533,8 @@ async function getInitialData(supabase, token, focusStudentId = null) {
     archivedStudents,
     wheelPrizes,
     classTransitions:(classData||[]).map(r=>({id:r.id,studentId:formatStudentId(r.ma_hs),oldClass:String(r.lop_cu||''),newClass:String(r.lop_moi||''),oldGrade:String(r.khoi_cu||''),newGrade:String(r.khoi_moi||''),date:toStandardDateStr(r.ngay_chuyen)})),
-    rateAudit:rateAudit.data||[],
-    receiptAudit:receiptAudit.data||[]
+    rateAudit:[],
+    receiptAudit:[]
   };
 }
 
