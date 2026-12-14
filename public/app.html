@@ -5600,6 +5600,10 @@ var editAttContext = { studentId: null, dateStr: null };
             }
             cachedAllStudents = list;
             isStudentsPreloaded = true;
+            if (data && typeof data.avatarUrl === 'string' && data.avatarUrl.length > 20) {
+              try { localStorage.setItem('teacherAvatar', data.avatarUrl); } catch (e) {}
+              setAllAvatars(data.avatarUrl);
+            }
             resolve(list);
           })
           .withFailureHandler(function() { resolve([]); })
@@ -5672,7 +5676,7 @@ var editAttContext = { studentId: null, dateStr: null };
       var box = document.getElementById('loginStudentSuggestions');
       var passWrap = document.getElementById('loginPasswordWrap');
       var q = cleanName(rawVal || '');
-      var qNoTone = removeVietnameseTones(q).toLowerCase().trim();
+      var qExact = q.normalize('NFC');
 
       var isStaffAccount = (q === 'mrvy' || q === 'admin' || q.startsWith('trogiang') || q.startsWith('tg') || q.startsWith('gv'));
       var isStudentPhoneLogin = /^0\d{9}$/.test(String(rawVal || '').replace(/\s/g, ''));
@@ -5702,8 +5706,8 @@ var editAttContext = { studentId: null, dateStr: null };
         return;
       }
 
-      var isNumericQuery = /^\d+$/.test(qNoTone);
-      var queryWords = qNoTone.split(/\s+/).filter(Boolean);
+      var isNumericQuery = /^\d+$/.test(qExact);
+      var queryWords = qExact.split(/\s+/).filter(Boolean);
 
       var matches = sourceList.filter(function(s) {
         // HS nghỉ không được gợi ý trong chế độ đăng nhập/tra cứu học sinh đang học.
@@ -5714,16 +5718,15 @@ var editAttContext = { studentId: null, dateStr: null };
         var pPar = formatPhoneDisplay(s.parentPhone).replace(/\D/g, '');
 
         if (isNumericQuery) {
-          var matchId = (cId === qNoTone);
-          var matchPhone = qNoTone.length >= 4 && (
-            (pStu && pStu.startsWith(qNoTone)) ||
-            (pPar && pPar.startsWith(qNoTone))
+          var matchId = (cId === qExact);
+          var matchPhone = qExact.length >= 4 && (
+            (pStu && pStu.startsWith(qExact)) ||
+            (pPar && pPar.startsWith(qExact))
           );
           return matchId || matchPhone;
         }
 
-        var nameNoTone = removeVietnameseTones(cleanName(s.name)).toLowerCase();
-        var nameWords = nameNoTone.split(/\s+/).filter(Boolean);
+        var nameWords = cleanName(s.name).normalize('NFC').split(/\s+/).filter(Boolean);
 
         if (queryWords.length === 1) {
           var targetWord = queryWords[0];
@@ -5747,8 +5750,8 @@ var editAttContext = { studentId: null, dateStr: null };
       matches.sort(function(a, b) {
         if (!isNumericQuery && queryWords.length === 1 && queryWords[0].length === 1) {
           var exactWord = queryWords[0];
-          var aExact = removeVietnameseTones(cleanName(a.name)).toLowerCase().split(/\s+/).some(function(w) { return w === exactWord; });
-          var bExact = removeVietnameseTones(cleanName(b.name)).toLowerCase().split(/\s+/).some(function(w) { return w === exactWord; });
+          var aExact = cleanName(a.name).normalize('NFC').split(/\s+/).some(function(w) { return w === exactWord; });
+          var bExact = cleanName(b.name).normalize('NFC').split(/\s+/).some(function(w) { return w === exactWord; });
           if (aExact !== bExact) return aExact ? -1 : 1;
         }
         var clsA = String(a.className || a.grade || '').trim();
@@ -5788,17 +5791,17 @@ var editAttContext = { studentId: null, dateStr: null };
           var stuList = groupedByClass[cls];
           var rowsHtml = stuList.map(function(s) {
             var cId = formatStudentId(s.id);
-            return '<button type="button" onclick="loginDirectlyAsParentOfStudent(\'' + s.id + '\')" class="w-full px-2.5 py-1.5 sm:py-2 text-left bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-colors flex items-center gap-1.5 cursor-pointer">' +
+            return '<button type="button" onclick="loginDirectlyAsParentOfStudent(\'' + s.id + '\')" class="w-full px-2.5 py-1 sm:py-1.5 min-h-[36px] text-left bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-colors flex items-center gap-1 cursor-pointer">' +
               '<span class="min-w-0 flex-1 text-[13px] sm:text-[14px] leading-[1.3] font-semibold text-slate-900 break-words">' + s.name + '</span>' +
               '<span class="shrink-0 inline-flex items-center gap-1">' +
                 '<span class="text-[10px] font-medium text-slate-500 whitespace-nowrap">Mã: <b class="font-mono font-bold text-emerald-700">' + cId + '</b></span>' +
-                '<span aria-hidden="true" class="h-7 w-7 sm:h-8 sm:w-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs"><i class="fa-solid fa-arrow-right text-xs"></i></span>' +
+                '<span aria-hidden="true" class="h-6 w-6 sm:h-7 sm:w-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs"><i class="fa-solid fa-arrow-right text-xs"></i></span>' +
               '</span>' +
             '</button>';
           }).join('');
 
           return '<div class="border border-slate-200 rounded-xl overflow-hidden shadow-2xs bg-white">' +
-            '<div class="bg-[#edf3ff] px-2.5 py-1.5 text-[12px] font-bold text-[#0b2447] flex items-center justify-between border-b border-slate-200">' +
+            '<div class="bg-[#edf3ff] px-2.5 py-1 text-[12px] font-bold text-[#0b2447] flex items-center justify-between border-b border-slate-200">' +
               '<span><i class="fa-solid fa-graduation-cap text-emerald-600 mr-1.5"></i> LỚP ' + cls + '</span>' +
               '<span class="text-[10px] font-semibold text-slate-500 rounded-full bg-white/70 px-1.5 py-0.5">' + stuList.length + ' HS</span>' +
             '</div>' +
@@ -5806,9 +5809,9 @@ var editAttContext = { studentId: null, dateStr: null };
           '</div>';
         }).join('');
 
-        box.className = 'mt-2 space-y-2 text-left';
+        box.className = 'mt-1.5 space-y-1 text-left';
         box.innerHTML =
-          '<div class="px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[12px] leading-snug font-semibold text-emerald-800 text-center shadow-2xs">' +
+          '<div class="px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-xl text-[12px] leading-snug font-semibold text-emerald-800 text-center shadow-2xs">' +
             '👇 Bấm vào tên học sinh để xem học phí và thông tin học tập (' + matches.length + ' em):' +
           '</div>' +
           groupsHtml;
@@ -8071,9 +8074,11 @@ function exportTuitionExcel() {
     function formatMoney(num) { return (Number(num) || 0).toLocaleString('vi-VN'); }
 
     function setAllAvatars(url) {
-      var avatarSrc = (appData && appData.avatarUrl && appData.avatarUrl.length > 20) 
-        ? appData.avatarUrl 
-        : ((url && url.length > 20) ? url : (localStorage.getItem('teacherAvatar') || DEFAULT_AVATAR));
+      var cachedAvatar = '';
+      try { cachedAvatar = localStorage.getItem('teacherAvatar') || ''; } catch (e) {}
+      var avatarSrc = (url && url.length > 20) ? url :
+        ((appData && appData.avatarUrl && appData.avatarUrl.length > 20)
+          ? appData.avatarUrl : (cachedAvatar || DEFAULT_AVATAR));
 
       ['headerAvatar', 'sidebarAvatar', 'profileAvatar', 'loginLogo'].forEach(function(id) {
         var el = document.getElementById(id);
@@ -8113,11 +8118,41 @@ function exportTuitionExcel() {
           canvas.getContext('2d').drawImage(img, srcX, srcY, srcW, srcH, 0, 0, targetDim, targetDim);
           var compressedUrl = canvas.toDataURL('image/jpeg', 0.82);
           
+          var previousAvatar = (appData && appData.avatarUrl) || '';
+          var previousLocalAvatar = '';
+          try { previousLocalAvatar = localStorage.getItem('teacherAvatar') || ''; } catch (e) {}
+          if (appData) appData.avatarUrl = compressedUrl;
           setAllAvatars(compressedUrl);
-          localStorage.setItem('teacherAvatar', compressedUrl);
-          
+
+          function restoreAvatarOnFailure(message) {
+            if (appData) appData.avatarUrl = previousAvatar;
+            try {
+              if (previousLocalAvatar) localStorage.setItem('teacherAvatar', previousLocalAvatar);
+              else localStorage.removeItem('teacherAvatar');
+            } catch (e) {}
+            setAllAvatars(previousAvatar || previousLocalAvatar || DEFAULT_AVATAR);
+            showToast(message, true);
+          }
+
           if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run.withSuccessHandler(function() { showToast('Đã lưu ảnh đại diện lên Google Sheet!'); }).saveTeacherAvatar(sessionStorage.getItem('sessionToken'), compressedUrl);
+            var token = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
+            google.script.run
+              .withSuccessHandler(function(result) {
+                if (!result || result.avatarUrl !== compressedUrl) {
+                  restoreAvatarOnFailure('Ảnh chưa được Supabase xác nhận lưu. Vui lòng thử lại.');
+                  return;
+                }
+                if (appData) appData.avatarUrl = compressedUrl;
+                try { localStorage.setItem('teacherAvatar', compressedUrl); } catch (e) {}
+                setAllAvatars(compressedUrl);
+                showToast('Đã lưu ảnh đại diện thành công!');
+              })
+              .withFailureHandler(function(err) {
+                restoreAvatarOnFailure('Không lưu được ảnh đại diện: ' + (err && err.message ? err.message : err));
+              })
+              .saveTeacherAvatar(token, compressedUrl);
+          } else {
+            restoreAvatarOnFailure('Không kết nối được máy chủ để lưu ảnh đại diện.');
           }
         };
         img.src = evt.target.result;
