@@ -11476,8 +11476,20 @@ function applyGuestStudentLock() {
       // Gọi trực tiếp hàm updateStudent đã có sẵn trong pages/api/rpc.js
       google.script.run
         .withSuccessHandler(function(data) {
-          if (data && data.success === false) { showToast(data.message || 'Không thể lưu hồ sơ', true); return; }
-          if (data) appData = data;
+          if (data && data.success === false) {
+            if (btn) { btn.disabled = false; btn.innerText = 'Lưu Thay Đổi'; }
+            showToast(data.message || 'Không thể lưu hồ sơ', true);
+            return;
+          }
+          var savedStudent = data && Array.isArray(data.students) ? data.students.find(function(item) {
+            return formatStudentId(item.id) === formatStudentId(stuId);
+          }) : null;
+          if (!savedStudent || formatStudentId(savedStudent.nguoi_gioi_thieu || '') !== formatStudentId(referrerVal || '')) {
+            if (btn) { btn.disabled = false; btn.innerText = 'Lưu Thay Đổi'; }
+            showToast('Thông tin người giới thiệu chưa được xác nhận lưu. Vui lòng thử lại.', true);
+            return;
+          }
+          appData = data;
           renderAllViews();
           openFullStudentProfileStaff(stuId);
           showToast('✓ Đã cập nhật thông tin học sinh thành công!');
