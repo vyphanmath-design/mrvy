@@ -5684,7 +5684,7 @@ var editAttContext = { studentId: null, dateStr: null };
     }
 
     // 2. HÀM TÌM KIẾM TỨC THÌ (INSTANT SEARCH) - LỌC TRỰC TIẾP TRÊN BỘ NHỚ TRÌNH DUYỆT (0 GIÂY)
-    function onLoginUsernameInput(rawVal) {
+    function onLoginUsernameInput(rawVal, remoteResults) {
       var box = document.getElementById('loginStudentSuggestions');
       var passWrap = document.getElementById('loginPasswordWrap');
       var q = cleanName(rawVal || '');
@@ -5721,8 +5721,23 @@ var editAttContext = { studentId: null, dateStr: null };
 
       var isNumericQuery = /^\d+$/.test(qExact);
       var queryWords = qExact.split(/\s+/).filter(Boolean);
+      if (isNumericQuery && qExact.length >= 4 && qExact.length < 10 && !Array.isArray(remoteResults)) {
+        google.script.run
+          .withSuccessHandler(function(rows) {
+            var input = document.getElementById('loginUsername');
+            if (input && input.value === rawVal) onLoginUsernameInput(rawVal, Array.isArray(rows) ? rows : []);
+          })
+          .withFailureHandler(function() {
+            var input = document.getElementById('loginUsername');
+            if (input && input.value === rawVal) {
+              if (box) box.classList.add('hidden');
+            }
+          })
+          .searchPublicStudentsByPhone(qExact);
+        return;
+      }
 
-      var matches = sourceList.filter(function(s) {
+      var matches = Array.isArray(remoteResults) ? remoteResults : sourceList.filter(function(s) {
         // HS nghỉ không được gợi ý trong chế độ đăng nhập/tra cứu học sinh đang học.
         if (mrvyStudentInactiveForLogin_(s)) return false;
 
