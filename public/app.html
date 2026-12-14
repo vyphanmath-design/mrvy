@@ -57,8 +57,6 @@
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -2005,6 +2003,33 @@
   </div>
 
   <script>
+    var _mrvyLazyAssets = Object.create(null);
+    function mrvyLoadLibraryOnDemand(kind) {
+      var definitions = {
+        excel: { url: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+                 ready: function() { return !!window.XLSX; } },
+        image: { url: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+                 ready: function() { return typeof window.html2canvas === 'function'; } }
+      };
+      var def = definitions[kind];
+      if (!def) return Promise.reject(new Error('Thư viện không hợp lệ'));
+      if (def.ready()) return Promise.resolve();
+      if (_mrvyLazyAssets[kind]) return _mrvyLazyAssets[kind];
+      _mrvyLazyAssets[kind] = new Promise(function(resolve, reject) {
+        var script = document.createElement('script');
+        script.async = true;
+        script.src = def.url;
+        script.onload = function() {
+          def.ready() ? resolve() : reject(new Error('Không khởi tạo được thư viện ' + kind));
+        };
+        script.onerror = function() { reject(new Error('Không tải được thư viện ' + kind)); };
+        document.head.appendChild(script);
+      }).catch(function(err) {
+        _mrvyLazyAssets[kind] = null;
+        throw err;
+      });
+      return _mrvyLazyAssets[kind];
+    }
     var appData = { 
       students: [], attendance: [], tuition: [], avatarUrl: '', customRates: [], dismissedKeys: [], posts: [], 
       expenses: [], // <--- Thêm trường này để chứa dữ liệu chi phí
@@ -2764,6 +2789,8 @@
     async function downloadReceiptAsImage() {
       var targetEl = document.getElementById('printableReceipt');
       if (!targetEl) return;
+      try { await mrvyLoadLibraryOnDemand('image'); }
+      catch (err) { showToast('Không tải được bộ xuất ảnh: ' + err.message, true); return; }
 
       var stuNameEl = document.getElementById('recStuNameCombined') || document.getElementById('recStuName');
       var stuName = stuNameEl ? stuNameEl.innerText.split('(')[0].trim() : 'HocSinh';
@@ -10752,7 +10779,10 @@ function toggleAllStudents(source) {
     // =========================================================
     function downloadScoreExcelTemplate(includeExisting) {
       if (typeof XLSX === 'undefined') {
-        return showToast('Đang tải thư viện Excel, vui lòng thử lại sau 2 giây!', true);
+        mrvyLoadLibraryOnDemand('excel').then(function() {
+          downloadScoreExcelTemplate(includeExisting);
+        }).catch(function(err) { showToast('Không tải được thư viện Excel: ' + err.message, true); });
+        return;
       }
       var sel = document.getElementById('scoreClassSelect');
       var className = sel ? sel.value : '10A';
@@ -10809,6 +10839,12 @@ function toggleAllStudents(source) {
     }
 
     function parseScoreExcelWorkbook(callback) {
+      if (typeof XLSX === 'undefined') {
+        mrvyLoadLibraryOnDemand('excel').then(function() {
+          parseScoreExcelWorkbook(callback);
+        }).catch(function(err) { showToast('Không tải được thư viện Excel: ' + err.message, true); });
+        return;
+      }
       var fileInput = document.getElementById('scoreExcelFileInput');
       if (!fileInput || !fileInput.files || !fileInput.files[0]) {
         return showToast('Vui lòng bấm chọn file Excel điểm trước!', true);
@@ -11367,6 +11403,7 @@ function applyGuestStudentLock() {
 
       modal.classList.remove('hidden');
       if (editFormHtml) initInlineEditReferrerSearch(stu);
+      if (typeof window.mrvyScheduleProfileLayout === 'function') window.mrvyScheduleProfileLayout();
     }
 
     function initInlineEditReferrerSearch(stu) {
@@ -12701,12 +12738,25 @@ function applyGuestStudentLock() {
     }
 
     // Tự động theo dõi và áp dụng ngay lập tức mỗi khi bảng điểm hoặc danh sách nhập điểm được vẽ ra
-    var _examUiObserver = new MutationObserver(function() {
-      optimizeExamScoreboardAndInputLayout();
-    });
-    _examUiObserver.observe(document.body, { childList: true, subtree: true });
-
-    setTimeout(optimizeExamScoreboardAndInputLayout, 300);
+    var _mrvyScoreLayoutQueued = false;
+    function mrvyScheduleScoreLayout() {
+      if (_mrvyScoreLayoutQueued) return;
+      _mrvyScoreLayoutQueued = true;
+      requestAnimationFrame(function() {
+        _mrvyScoreLayoutQueued = false;
+        optimizeExamScoreboardAndInputLayout();
+      });
+    }
+    var _mrvyScoresPanel = document.getElementById('hosoSubTabScoresPanel');
+    if (_mrvyScoresPanel) {
+      var _examUiObserver = new MutationObserver(function(records) {
+        if (records.some(function(record) { return record.addedNodes.length || record.removedNodes.length; })) {
+          mrvyScheduleScoreLayout();
+        }
+      });
+      _examUiObserver.observe(_mrvyScoresPanel, { childList: true, subtree: true });
+    }
+    setTimeout(mrvyScheduleScoreLayout, 300);
 
 //lát nữa lỗi xóa từ đây xuống
 
@@ -13216,15 +13266,46 @@ function applyGuestStudentLock() {
     });
   }
 
-  setInterval(scanAndInjectProfileEnhancements, 400);
-  var obs = new MutationObserver(scanAndInjectProfileEnhancements);
-  if (document.body) {
-    obs.observe(document.body, { childList: true, subtree: true });
-  } else {
-    window.addEventListener('DOMContentLoaded', function() {
-      obs.observe(document.body, { childList: true, subtree: true });
+  var _mrvyProfileLayoutQueued = false;
+  function mrvyScheduleProfileLayout() {
+    if (_mrvyProfileLayoutQueued) return;
+    _mrvyProfileLayoutQueued = true;
+    requestAnimationFrame(function() {
+      _mrvyProfileLayoutQueued = false;
+      scanAndInjectProfileEnhancements();
     });
   }
+  window.mrvyScheduleProfileLayout = mrvyScheduleProfileLayout;
+  var _mrvyProfileTargets = new WeakSet();
+  var _mrvyProfileObserver = new MutationObserver(function(records) {
+    if (records.some(function(record) { return record.addedNodes.length || record.removedNodes.length; })) {
+      mrvyScheduleProfileLayout();
+    }
+  });
+  function mrvyAttachProfileObservers() {
+    ['classOverviewContainer', 'staffFullProfileModal'].forEach(function(id) {
+      var element = document.getElementById(id);
+      if (element && !_mrvyProfileTargets.has(element)) {
+        _mrvyProfileTargets.add(element);
+        _mrvyProfileObserver.observe(element, { childList: true, subtree: true });
+      }
+    });
+  }
+  function mrvyInitProfileObservers() {
+    mrvyAttachProfileObservers();
+    var root = new MutationObserver(function(records) {
+      if (records.some(function(record) {
+        return Array.from(record.addedNodes).some(function(node) {
+          return node.nodeType === 1 && (node.id === 'staffFullProfileModal' ||
+            (node.querySelector && node.querySelector('#staffFullProfileModal')));
+        });
+      })) mrvyAttachProfileObservers();
+    });
+    root.observe(document.body, { childList: true });
+    mrvyScheduleProfileLayout();
+  }
+  if (document.body) mrvyInitProfileObservers();
+  else window.addEventListener('DOMContentLoaded', mrvyInitProfileObservers);
 })();
 </script>
 
@@ -15768,7 +15849,11 @@ window.addEventListener('keydown', function(evt) {
     var x = state();
     if (!capture || !x) return;
     if (typeof window.html2canvas !== 'function') {
-      if (typeof window.showToast === 'function') window.showToast('Chưa tải được bộ xuất ảnh. Kiểm tra kết nối và thử lại.', true);
+      mrvyLoadLibraryOnDemand('image').then(function() {
+        window.exportSeatingToImage();
+      }).catch(function(err) {
+        if (typeof window.showToast === 'function') window.showToast('Không tải được bộ xuất ảnh: ' + err.message, true);
+      });
       return;
     }
     var grid = capture.querySelector('#seatingBoardContent > div:last-child > div');
