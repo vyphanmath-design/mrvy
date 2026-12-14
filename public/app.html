@@ -11312,14 +11312,11 @@ function applyGuestStudentLock() {
                 '<input id="inlineEditParentName" aria-label="Họ tên phụ huynh" maxlength="120" placeholder="Tên phụ huynh" value="' + String(stu.parentName || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;') + '" class="min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-xl bg-white"></div></div>' +
               '<div class="sm:col-span-2 md:col-span-3">' +
                 '<label class="block font-bold text-slate-700 mb-1">Học sinh giới thiệu (mã HS)</label>' +
-                '<select id="inlineEditReferrer" class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-medium text-slate-800">' +
-                  '<option value="">Không có người giới thiệu</option>' +
-                  (appData.students || []).filter(function(r){ return String(r.id) !== String(stu.id); }).map(function(r){
-                    var rid = formatStudentId(r.id);
-                    return '<option value="' + rid + '" ' + (rid === formatStudentId(stu.nguoi_gioi_thieu || '') ? 'selected' : '') + '>' +
-                      String(r.name || '').replace(/&/g,'&amp;').replace(/</g,'&lt;') + ' (Mã ' + rid + ')</option>';
-                  }).join('') +
-                '</select>' +
+                '<div class="relative">' +
+                  '<input type="text" id="inlineEditReferrerSearch" list="inlineEditReferrerSuggestions" autocomplete="off" placeholder="Gõ tên hoặc mã học sinh để tìm..." class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">' +
+                  '<datalist id="inlineEditReferrerSuggestions"></datalist>' +
+                  '<input type="hidden" id="inlineEditReferrer" value="' + String(stu.nguoi_gioi_thieu || '').replace(/"/g, '&quot;') + '">' +
+                '</div>' +
               '</div>' +
               '<div class="sm:col-span-2 md:col-span-3">' +
                 '<label class="block font-bold text-slate-700 mb-1">Ghi Chú</label>' +
@@ -11369,6 +11366,58 @@ function applyGuestStudentLock() {
       if (firstBar) firstBar.style.display = 'none';
 
       modal.classList.remove('hidden');
+      if (editFormHtml) initInlineEditReferrerSearch(stu);
+    }
+
+    function initInlineEditReferrerSearch(stu) {
+      var input = document.getElementById('inlineEditReferrerSearch');
+      var selected = document.getElementById('inlineEditReferrer');
+      var suggestions = document.getElementById('inlineEditReferrerSuggestions');
+      if (!input || !selected || !suggestions) return;
+      var choices = (appData.students || []).filter(function(r) {
+        return formatStudentId(r.id) !== formatStudentId(stu.id);
+      });
+      function clean(value) {
+        return String(value || '').toLowerCase().normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd')
+          .trim().replace(/\s+/g, ' ');
+      }
+      function label(row) {
+        return String(row.name || '') + ' — Lớp ' +
+          String(row.className || row.grade || 'Chưa xếp') +
+          ' (Mã: ' + formatStudentId(row.id) + ')';
+      }
+      var originalId = formatStudentId(stu.nguoi_gioi_thieu || '');
+      var original = choices.find(function(r) {
+        return formatStudentId(r.id) === originalId;
+      });
+      input.value = original ? label(original) : (originalId ? 'Mã: ' + originalId : '');
+      selected.value = originalId;
+      function update() {
+        var raw = input.value.trim();
+        var term = clean(raw);
+        var match = choices.find(function(r) { return label(r) === raw; });
+        if (!match && raw === 'Mã: ' + originalId && originalId) {
+          selected.value = originalId;
+        } else {
+          selected.value = match ? formatStudentId(match.id) : '';
+        }
+        suggestions.replaceChildren();
+        if (!term || match) return;
+        var byCode = /^\d+$/.test(term);
+        if (term.length < 2 || (byCode && term.length < 3)) return;
+        var found = choices.filter(function(r) {
+          return byCode ? formatStudentId(r.id) === term :
+            clean(r.name).includes(term);
+        }).slice(0, 15);
+        found.forEach(function(r) {
+          var option = document.createElement('option');
+          option.value = label(r);
+          suggestions.appendChild(option);
+        });
+      }
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
     }
 
     function toggleStaffInlineEdit(show) {
@@ -11398,6 +11447,9 @@ function applyGuestStudentLock() {
       var parentRelationVal = document.getElementById('inlineEditParentRelation') ? document.getElementById('inlineEditParentRelation').value : '';
       var noteVal = document.getElementById('inlineEditNote') ? document.getElementById('inlineEditNote').value.trim() : '';
       var referrerVal = document.getElementById('inlineEditReferrer') ? document.getElementById('inlineEditReferrer').value : '';
+      var referrerText = document.getElementById('inlineEditReferrerSearch');
+      if (referrerText && referrerText.value.trim() && !referrerVal)
+        return showToast('Hãy chọn học sinh giới thiệu trong danh sách gợi ý, hoặc xóa trắng nếu không có.', true);
 
       if (!nameVal) return showToast('Vui lòng nhập Họ và Tên học sinh!', true);
 
