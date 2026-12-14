@@ -361,12 +361,23 @@ async function recordLeavePayment_(supabase, table, studentId, amount, user, pay
 }
 
 async function getInitialData(supabase, token, focusStudentId = null) {
-  let serverRole = null;
   const sess = await verifySessionToken_(supabase, token);
-  if (sess) serverRole = sess.role;
-  const focusedGuestId = sess && String(sess.role).toUpperCase() === 'GUEST' && focusStudentId != null
-    ? formatStudentId(focusStudentId) : null;
-  if (focusedGuestId !== null && !/^[0-9]{3}$/.test(focusedGuestId)) throw new Error('Mã học sinh tra cứu không hợp lệ');
+  if (!sess) throw new Error('Từ chối truy cập: cần phiên đăng nhập hợp lệ');
+  const serverRole = String(sess.role || '').toUpperCase().trim();
+  if (!['ADMIN', 'ASSISTANT', 'STUDENT', 'GUEST'].includes(serverRole)) {
+    throw new Error('Vai trò truy cập không hợp lệ');
+  }
+  let focusedGuestId = null;
+  if (serverRole === 'GUEST') {
+    if (focusStudentId == null || !/^[0-9]{3}$/.test(formatStudentId(focusStudentId))) {
+      throw new Error('Cần chọn học sinh để xem thông tin');
+    }
+    focusedGuestId = formatStudentId(focusStudentId);
+  } else if (serverRole === 'STUDENT') {
+    focusedGuestId = formatStudentId(sess.username);
+    if (!/^[0-9]{3}$/.test(focusedGuestId)) throw new Error('Mã học sinh không hợp lệ');
+  }
+  const staffView = serverRole === 'ADMIN' || serverRole === 'ASSISTANT';
 
   // Lấy toàn bộ dữ liệu ở tất cả các bảng (không bị cắt ở 1.000 dòng)
   const [
@@ -387,11 +398,14 @@ async function getInitialData(supabase, token, focusStudentId = null) {
     fetchAllRows(supabase, 'hoc_phi', 'id', true, focusedGuestId),
     fetchAllRows(supabase, 'cong_no_xoa', 'id', true),
     fetchAllRows(supabase, 'bai_viet', 'id', false),
-    fetchAllRows(supabase, 'lich_day', null, true),
+    staffView ? fetchAllRows(supabase, 'lich_day', null, true) : Promise.resolve([]),
     fetchAllRows(supabase, 'diem_kiem_tra', 'id', true, focusedGuestId),
-    focusedGuestId ? Promise.resolve([]) : fetchAllRows(supabase, 'chi_phi', 'id', true),
+    staffView ? fetchAllRows(supabase, 'chi_phi', 'id', true) : Promise.resolve([]),
     fetchAllRows(supabase, 'mrvy_lich_su_chuyen_lop', 'id', true, focusedGuestId)
   ]);
+  if (focusedGuestId && (!hsData || hsData.length !== 1 || studentInactive_(hsData[0]))) {
+    throw new Error('Không có thông tin học sinh hợp lệ để tra cứu');
+  }
   // Kho nghỉ dài hạn - chỉ trả về cho Admin; không nhầm với danh sách nghỉ tạm thời.
   const archivedStudents = String(serverRole || '').toUpperCase() === 'ADMIN'
     ? (await readArchiveRows_(supabase)).map(mapArchiveStudent_) : [];
@@ -775,12 +789,11 @@ export default async function handler(req, res) {
 
       case 'changeUserPassword': {
         const [token, username, oldPassword, newPassword] = args;
-        await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT', 'STUDENT']);
+        const session = await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT', 'STUDENT']);
         const u = String(username || '').trim();
         const oldP = String(oldPassword || '').trim();
         const newP = String(newPassword || '').trim();
         const hashedOld = hashPassword_(oldP);
-        const session = await verifySessionToken_(supabase, token);
         if (session && String(session.role).toUpperCase() === 'STUDENT') {
           // Không tin username gửi từ client; ràng buộc theo mã HS nằm trong token.
           const studentId = formatStudentId(session.username);
@@ -806,6 +819,9 @@ export default async function handler(req, res) {
           return res.json({result:{success:true,message:'Đã đổi mật khẩu học sinh thành công!'}});
         }
 
+        if (u.toLowerCase() !== String(session.username || '').trim().toLowerCase()) {
+          throw new Error('Chỉ được thay đổi mật khẩu của chính tài khoản đang đăng nhập');
+        }
         const accList = await fetchAllRows(supabase, 'tai_khoan', 'id', true);
         for (const acc of accList || []) {
           const sheetUser = String(acc.tai_khoan).trim();
@@ -813,13 +829,11 @@ export default async function handler(req, res) {
           const sheetRole = String(acc.phan_quyen || 'STUDENT').toUpperCase().trim();
 
           if (formatStudentId(sheetUser) === formatStudentId(u) || sheetUser.toLowerCase() === u.toLowerCase()) {
-            const defaultPass = formatStudentId(sheetUser);
-            const isValidOld =
-              oldP === sheetPass ||
-              hashedOld === sheetPass ||
-              (sheetPass.length >= 16 && hashedOld.startsWith(sheetPass)) ||
-              oldP === defaultPass ||
-              oldP === sheetUser;
+            if (!['ADMIN', 'ASSISTANT'].includes(sheetRole)) {
+              throw new Error('Đổi mật khẩu tài khoản này không được hỗ trợ bằng phiên hiện tại');
+            }
+            const isValidOld = oldP === sheetPass || hashedOld === sheetPass ||
+              (sheetPass.length >= 16 && hashedOld.startsWith(sheetPass));
 
             if (!isValidOld) {
               return res.json({ result: { success: false, message: 'Mật khẩu cũ không đúng!' } });
@@ -831,13 +845,7 @@ export default async function handler(req, res) {
           }
         }
 
-        await supabase.from('tai_khoan').insert({
-          tai_khoan: u,
-          mat_khau: newP,
-          ho_ten: u,
-          phan_quyen: 'STUDENT'
-        });
-        return res.json({ result: { success: true, message: 'Đã tạo và đổi mật khẩu mới thành công!' } });
+        throw new Error('Không tìm thấy tài khoản để đổi mật khẩu');
       }
 
       case 'resetStudentPassword': {
@@ -863,7 +871,7 @@ export default async function handler(req, res) {
         const students = [];
         for (let offset = 0;;offset += 1000) {
           const {data,error} = await supabase.from('hoc_sinh')
-            .select('ma_hs,ho_va_ten,truong_khoi,lop,sdt_hs,sdt_phu_huynh,trang_thai,ghi_chu')
+            .select('ma_hs,ho_va_ten,truong_khoi,lop,trang_thai,ghi_chu')
             .order('id',{ascending:true}).range(offset,offset+999);
           if (error) throw new Error('Không tải được danh sách tra cứu: ' + error.message);
           if (!Array.isArray(data)) throw new Error('Danh sách tra cứu không hợp lệ');
@@ -877,8 +885,6 @@ export default async function handler(req, res) {
               name:String(row.ho_va_ten || '').trim(),
               grade:String(row.truong_khoi || 'Khối 6').trim(),
               className:String(row.lop || '').trim(),
-              phone:formatPhone(row.sdt_hs),
-              parentPhone:formatPhone(row.sdt_phu_huynh),
               statusNghi:''
             });
           }
@@ -890,6 +896,36 @@ export default async function handler(req, res) {
           : '';
         res.setHeader('Cache-Control','no-store');
         return res.json({result:{students,avatarUrl}});
+      }
+
+      case 'searchPublicStudentsByPhone': {
+        const [rawPhone] = args;
+        const prefix = String(rawPhone || '').replace(/\D/g, '');
+        if (!/^0\d{3,8}$/.test(prefix)) return res.json({result:[]});
+        const rows = [];
+        for (let offset = 0;; offset += 1000) {
+          const { data, error } = await supabase.from('hoc_sinh')
+            .select('ma_hs,ho_va_ten,truong_khoi,lop,sdt_hs,sdt_phu_huynh,trang_thai,ghi_chu')
+            .order('id', { ascending: true }).range(offset, offset + 999);
+          if (error) throw new Error('Không thể tìm học sinh: ' + error.message);
+          for (const row of data || []) {
+            if (studentInactive_(row)) continue;
+            const phone = formatPhone(row.sdt_hs);
+            const parentPhone = formatPhone(row.sdt_phu_huynh);
+            if (!phone.startsWith(prefix) && !parentPhone.startsWith(prefix)) continue;
+            rows.push({
+              id: formatStudentId(row.ma_hs),
+              name: String(row.ho_va_ten || '').trim(),
+              grade: String(row.truong_khoi || 'Khối 6').trim(),
+              className: String(row.lop || '').trim(),
+              statusNghi: ''
+            });
+            if (rows.length >= 20) break;
+          }
+          if (rows.length >= 20 || !data || data.length < 1000) break;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({result:rows});
       }
 
       case 'getInitialData': {
@@ -1314,9 +1350,18 @@ export default async function handler(req, res) {
       }
 
       case 'getAttendanceByMonth': {
-        const [token, monthStr] = args;
-        await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT', 'STUDENT', 'GUEST']);
-        const ddData = await fetchAllRows(supabase, 'diem_danh', 'id', true);
+        const [token, monthStr, focusStudentId] = args;
+        const session = await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT', 'STUDENT', 'GUEST']);
+        const role = String(session.role || '').toUpperCase();
+        let requestedId = null;
+        if (role === 'STUDENT') requestedId = formatStudentId(session.username);
+        if (role === 'GUEST') {
+          if (focusStudentId == null || !/^[0-9]{3}$/.test(formatStudentId(focusStudentId))) {
+            throw new Error('Cần chọn học sinh để tra cứu điểm danh');
+          }
+          requestedId = formatStudentId(focusStudentId);
+        }
+        const ddData = await fetchAllRows(supabase, 'diem_danh', 'id', true, requestedId);
         const result = [];
         const targetMonth = String(monthStr || '').trim();
 
@@ -1403,6 +1448,10 @@ export default async function handler(req, res) {
           avatarDataUrl = args[0];
         } else {
           [token, avatarDataUrl] = args;
+        }
+        await requireRole_(supabase, token, ['ADMIN']);
+        if (typeof avatarDataUrl !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/i.test(avatarDataUrl) || avatarDataUrl.length > 8000000) {
+          throw new Error('Ảnh đại diện không hợp lệ');
         }
         const { data: existing, error: lookupErr } = await supabase.from('cau_hinh')
           .select('id,loai').in('loai', ['AVATARURL', 'AVATAR']);
@@ -1519,13 +1568,15 @@ export default async function handler(req, res) {
           payload = token;
           token = '';
         }
+        await requireRole_(supabase, token, ['ADMIN', 'ASSISTANT']);
         if (payload) {
-          await supabase.from('lich_day').upsert([
+          const { error: writeError } = await supabase.from('lich_day').upsert([
             { key_type: 'TKB_DATA', content_json: JSON.stringify(payload.tkbData || {}) },
             { key_type: 'NOTE_TRUONG', content_json: JSON.stringify(payload.noteTruong || []) },
             { key_type: 'NOTE_NHA', content_json: JSON.stringify(payload.noteNha || []) },
             { key_type: 'CUSTOM_STATS', content_json: JSON.stringify(payload.customStats || []) }
           ], { onConflict: 'key_type' });
+          if (writeError) throw new Error('Không lưu được lịch dạy: ' + writeError.message);
         }
         const data = await getInitialData(supabase, token);
         return res.json({ result: data });
