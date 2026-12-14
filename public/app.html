@@ -937,7 +937,7 @@
               </select>
 
     <!-- Ô TÌM TÊN & CHỌN THÁNG MỞ CHO CẢ KHÁCH VÀ ADMIN -->
-              <input type="text" id="overviewSearch" oninput="renderAttendanceOverviewClass()" placeholder="🔍 Nhập Họ tên, Mã HS hoặc SĐT..." class="flex-1 min-w-[220px] px-3.5 py-2 border-2 border-emerald-600 rounded-xl bg-white font-medium text-xs shadow-xs focus:outline-none">
+              <input type="text" id="overviewSearch" oninput="mrvyClearAttendanceProfileFocus(); renderAttendanceOverviewClass()" placeholder="🔍 Nhập Họ tên, Mã HS hoặc SĐT..." class="flex-1 min-w-[220px] px-3.5 py-2 border-2 border-emerald-600 rounded-xl bg-white font-medium text-xs shadow-xs focus:outline-none">
               <select id="overviewMonthFilter" onchange="renderAttendanceOverviewClass()" class="px-3.5 py-2 border-2 border-emerald-600 rounded-xl bg-white font-bold text-emerald-800 text-xs shadow-xs"></select>
 
               <!-- CỤM NÚT XEM THEO NGÀY / HS ẨN ĐỐI VỚI KHÁCH -->
@@ -6608,6 +6608,9 @@ var editAttContext = { studentId: null, dateStr: null };
       var grouped = {};
       (getActiveStudents() || []).filter(function(s) {
         if (isStudent && String(s.id).trim() !== String(studentIdLimit).trim()) return false;
+        if (mrvyAttendanceProfileFocusId) {
+          return formatStudentId(s.id) === mrvyAttendanceProfileFocusId;
+        }
         var mSearch = !search || cleanName(s.name).includes(search) || String(s.id).includes(search) ||
           (/^\d+$/.test(search) && String(s.phone || '').replace(/\D/g, '').includes(search));
         var mClass = cFilter === 'ALL' || (s.className || s.grade) === cFilter;
@@ -7978,6 +7981,7 @@ function exportTuitionExcel() {
 
     function switchTab(id) {
       if (id === 'tab-vzota' && (!currentUser || String(currentUser.role || '').toUpperCase() !== 'STUDENT')) return;
+      if (id !== 'tab-diemdanh') mrvyClearAttendanceProfileFocus(true);
       document.querySelectorAll('.tab-content').forEach(function(c) { c.classList.add('hidden'); });
       
       var targetEl = document.getElementById(id);
@@ -11588,57 +11592,54 @@ function applyGuestStudentLock() {
       }, 80);
     }
 
-    // Liên kết từ khung điểm danh sang thẳng Tab Điểm danh -> Tổng Quan có bộ lọc sẵn như Hình 2
+    // Only the direct jump from a student's profile uses exact-ID focus.
+    // Ordinary overview searches continue using the original name/ID/phone filters.
+    var mrvyAttendanceProfileFocusId = '';
+    function mrvyClearAttendanceProfileFocus(clearSearch) {
+      if (clearSearch && mrvyAttendanceProfileFocusId) {
+        var input = document.getElementById('overviewSearch');
+        if (input && input.value.trim() === mrvyAttendanceProfileFocusId) input.value = '';
+      }
+      mrvyAttendanceProfileFocusId = '';
+    }
+
     function jumpToStudentAttendanceTab(studentId, monthLabel) {
-      closeStaffFullProfileModal();
       var cleanId = formatStudentId(studentId);
+      if (!cleanId) return;
+      var selectedStudent = (appData.students || []).find(function(s) {
+        return formatStudentId(s.id) === cleanId;
+      });
+      if (!selectedStudent) {
+        showToast('Không tìm thấy học sinh cần xem điểm danh!', true);
+        return;
+      }
 
-      // 1. Chuyển sang Tab Điểm danh chính
+      // Set the filters before rendering; do not defer with setTimeout.
+      mrvyAttendanceProfileFocusId = cleanId;
+      var search = document.getElementById('overviewSearch');
+      if (search) search.value = cleanId;
+      var grade = document.getElementById('overviewGradeFilter');
+      if (grade) {
+        grade.value = Array.from(grade.options).some(function(o) { return o.value === 'ALL'; })
+          ? 'ALL' : 'NONE';
+      }
+      var cls = document.getElementById('overviewClassFilter');
+      if (cls) cls.value = 'ALL';
+      var month = document.getElementById('overviewMonthFilter');
+      if (month && monthLabel) {
+        var exists = Array.from(month.options).some(function(o) { return o.value === monthLabel; });
+        if (exists) month.value = monthLabel;
+      }
+      if (typeof activeClassSelection !== 'undefined') activeClassSelection.attOverviewTab = 'ALL';
+
+      closeStaffFullProfileModal();
       switchTab('tab-diemdanh');
-
-      // 2. Kích hoạt thẳng nút "Tổng Quan" (tìm nút Tổng Quan và bấm trực tiếp để mở đúng giao diện Hình 2)
-      var btnOverview = document.getElementById('subTabOverview') ||
-                        document.querySelector('[onclick*="switchAttendanceSubTab"][onclick*="overview"]') ||
-                        document.querySelector('[onclick*="switchAttendanceSubTab(\'summary\')"]');
-      if (btnOverview) {
-        btnOverview.click();
-      } else {
-        // Dự phòng nếu nút dùng tên tham số khác: tìm tất cả nút trong thanh Điểm Danh Ngày / Tổng Quan
-        var allSubBtns = document.querySelectorAll('#tab-diemdanh button');
-        allSubBtns.forEach(function(b) {
-          if (b.innerText && b.innerText.includes('Tổng Quan')) {
-            b.click();
-          }
-        });
+      switchOverviewMode('student');
+      switchAttendanceSubTab('classOverview');
+      var directory = document.getElementById('dirCardAttOverview');
+      if (directory && typeof buildCompactClassPillsHtml === 'function') {
+        directory.innerHTML = buildCompactClassPillsHtml('attOverviewTab', true);
       }
-
-      // 3. Chuyển chế độ Xem về "HS" (nếu đang ở chế độ Xem Ngày)
-      var btnViewHS = document.getElementById('btnOverviewByStu') ||
-                      document.querySelector('[onclick*="setOverviewViewMode"][onclick*="student"]');
-      if (btnViewHS) {
-        btnViewHS.click();
-      }
-
-      // 4. Điền sẵn Mã HS (VD: 013) và Tháng vào bộ lọc rồi vẽ bảng ngay lập tức
-      setTimeout(function() {
-        var gSel = document.getElementById('overviewGradeFilter');
-        if (gSel) gSel.value = 'NONE';
-
-        var cSel = document.getElementById('overviewClassFilter');
-        if (cSel) cSel.value = 'ALL';
-
-        var mSel = document.getElementById('overviewMonthFilter');
-        if (mSel && monthLabel) {
-          mSel.value = monthLabel;
-        }
-
-        var sInp = document.getElementById('overviewSearch');
-        if (sInp) {
-          sInp.value = cleanId;
-        }
-
-        renderAttendanceOverviewClass();
-      }, 50);
     }
 
 // =========================================================
@@ -11969,6 +11970,7 @@ function applyGuestStudentLock() {
         if (typeof renderAttendanceTable === 'function') renderAttendanceTable();
 
       } else if (contextKey === 'attOverviewTab') {
+        mrvyClearAttendanceProfileFocus(true);
         syncSelectionToOriginalSelects(
           document.getElementById('overviewGradeFilter'),
           document.getElementById('overviewClassFilter'),
