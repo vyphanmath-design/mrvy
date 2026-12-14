@@ -185,11 +185,47 @@ async function requireRole_(supabase, token, allowedRoles) {
   return session;
 }
 
+async function clearClassHistoryAfterInactive_(supabase, studentId) {
+  const id = formatStudentId(studentId);
+  if (!/^\d{3}$/.test(id)) throw new Error('Mã học sinh cần dọn lịch sử không hợp lệ');
+  const {data:current,error:lookupErr} = await supabase.from('hoc_sinh')
+    .select('ma_hs,lop,truong_khoi,trang_thai,ghi_chu')
+    .eq('ma_hs',id).maybeSingle();
+  if (lookupErr) throw new Error('Không kiểm tra được trạng thái học sinh trước khi dọn lịch sử: ' + lookupErr.message);
+  if (current && !studentInactive_(current) &&
+      !mrvyPromotionWaiting_(current.lop) && !mrvyPromotionWaiting_(current.truong_khoi)) {
+    throw new Error('Từ chối xóa lịch sử chuyển lớp: học sinh vẫn đang học');
+  }
+  const {error:deleteErr} = await supabase.from('mrvy_lich_su_chuyen_lop')
+    .delete().eq('ma_hs',id);
+  if (deleteErr) throw new Error('Chưa dọn được lịch sử chuyển lớp: ' + deleteErr.message);
+}
+
 async function clearStudentDataFromDB_(supabase, studentId) {
   const targetId = formatStudentId(studentId);
   if (!targetId) return;
   const {error}=await supabase.rpc('mrvy_clear_student_data_atomic',{p_id:targetId});
   if(error)throw new Error('Không xóa sạch được lịch sử HS nghỉ: '+error.message);
+  await clearClassHistoryAfterInactive_(supabase,targetId);
+}
+
+async function clearClassHistoryAfterYearPromotion_(supabase, promoted) {
+  const ids=[...new Set((promoted||[]).map(row=>formatStudentId(row.id)))].filter(id=>/^\d{3}$/.test(id));
+  if(!ids.length)return {count:0,pending:[]};
+  const {data:currentRows,error:lookupErr}=await supabase.from('hoc_sinh')
+    .select('ma_hs,lop,truong_khoi,trang_thai,ghi_chu').in('ma_hs',ids);
+  if(lookupErr)throw new Error('Không đối chiếu được học sinh sau khi thăng lớp: '+lookupErr.message);
+  const activeById=new Map((currentRows||[]).map(row=>[formatStudentId(row.ma_hs),row]));
+  const eligible=ids.filter(id=>{
+    const row=activeById.get(id);
+    return !row || studentInactive_(row) || mrvyPromotionWaiting_(row.lop) || mrvyPromotionWaiting_(row.truong_khoi);
+  });
+  if(eligible.length){
+    const {error:deleteErr}=await supabase.from('mrvy_lich_su_chuyen_lop')
+      .delete().in('ma_hs',eligible);
+    if(deleteErr)throw new Error('Chưa dọn được lịch sử chuyển lớp sau thăng năm học: '+deleteErr.message);
+  }
+  return {count:eligible.length,pending:ids.filter(id=>!eligible.includes(id))};
 }
 
 // MRVY - Nghỉ học: chốt nợ vào ghi chú rồi giữ nguyên cơ chế xóa lịch sử học phí và điểm danh cũ.
@@ -1041,11 +1077,19 @@ export default async function handler(req, res) {
         // thao tác sẽ báo lỗi, hoàn toàn không được fallback sang xóa từng bảng.
         const {data:atomic,error:atomicErr}=await supabase.rpc('mrvy_promote_waiting_atomic',{p_rows:proof});
         if(atomicErr)throw new Error('Không thực hiện được giao dịch thăng lớp: '+atomicErr.message);
-        // Giao dịch đã hoàn tất: lỗi tải lại dữ liệu không được báo là lỗi xóa.
+        let cleanupWarning='';
+        try {
+          const cleanup=await clearClassHistoryAfterYearPromotion_(supabase,proof);
+          if(cleanup.pending.length)cleanupWarning='Còn '+cleanup.pending.length+' học sinh chưa chuyển thành công sang lớp Đợi; lịch sử chuyển lớp của các em được giữ nguyên.';
+        } catch(cleanupError) {
+          cleanupWarning='Đã thực hiện thăng năm học, nhưng chưa xác nhận dọn sạch lịch sử chuyển lớp: '+cleanupError.message;
+          console.error('MRVY class-transition cleanup after promotion:',cleanupError);
+        }
+        // A successful promotion must not be reported as a failed promotion because a later cleanup or reload failed.
         let snapshot=null;
         try { snapshot=await getInitialData(supabase,token); } catch(_reloadError) {}
         return res.json({result:{success:true,processed:Number(atomic?.processed||0),
-          graduated:Number(atomic?.graduated||0),skipped,data:snapshot}});
+          graduated:Number(atomic?.graduated||0),skipped,data:snapshot,cleanupWarning}});
       }
 
       case 'updateStudent': {
