@@ -534,7 +534,7 @@
               <div class="relative flex items-center">
                 <i class="fa-solid fa-user text-slate-400 absolute left-4 text-sm pointer-events-none"></i>
                 <input type="text" id="loginUsername" autocomplete="off"
-                  oninput="onLoginUsernameInput(this.value); var clr=document.getElementById('btnClearLoginInput'); if(clr) clr.classList.toggle('hidden', !this.value);"
+                  oninput="scheduleLoginUsernameSearch(this.value); var clr=document.getElementById('btnClearLoginInput'); if(clr) clr.classList.toggle('hidden', !this.value);"
                   placeholder="Nhập họ tên hoặc SĐT..."
                   class="w-full pl-11 pr-10 py-3.5 text-sm sm:text-base border border-blue-200/90 rounded-full bg-[#eef4fc] focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none font-bold text-slate-800 placeholder-slate-400 shadow-inner transition">
                 <!-- Nút X xóa nhanh chữ đang gõ -->
@@ -5617,7 +5617,36 @@ var editAttContext = { studentId: null, dateStr: null };
       }
     });
 
+    var mrvyLoginSearchTimer = null;
+    function scheduleLoginUsernameSearch(rawVal) {
+      if (mrvyLoginSearchTimer !== null) {
+        clearTimeout(mrvyLoginSearchTimer);
+        mrvyLoginSearchTimer = null;
+      }
+      var box = document.getElementById('loginStudentSuggestions');
+      if (box) box.classList.add('hidden');
+      var q = cleanName(rawVal || '');
+      var staff = q === 'mrvy' || q === 'admin' || q.startsWith('trogiang') || q.startsWith('tg') || q.startsWith('gv');
+      var phone = /^0\d{9}$/.test(String(rawVal || '').replace(/\s/g, ''));
+      if (!q || staff || phone) {
+        onLoginUsernameInput(rawVal);
+        return;
+      }
+      var passWrap = document.getElementById('loginPasswordWrap');
+      if (passWrap) passWrap.classList.add('hidden');
+      mrvyLoginSearchTimer = setTimeout(function() {
+        mrvyLoginSearchTimer = null;
+        var input = document.getElementById('loginUsername');
+        if (!input || input.value !== rawVal) return;
+        onLoginUsernameInput(rawVal);
+      }, 1000);
+    }
+
     function hideLoginSuggestions() {
+      if (mrvyLoginSearchTimer !== null) {
+        clearTimeout(mrvyLoginSearchTimer);
+        mrvyLoginSearchTimer = null;
+      }
       var box = document.getElementById('loginStudentSuggestions');
       if (box) box.classList.add('hidden');
     }
@@ -5627,7 +5656,7 @@ var editAttContext = { studentId: null, dateStr: null };
       var clr = document.getElementById('btnClearLoginInput');
       if (inp) {
         inp.value = '';
-        onLoginUsernameInput('');
+        scheduleLoginUsernameSearch('');
         inp.focus();
       }
       if (clr) clr.classList.add('hidden');
@@ -5659,10 +5688,6 @@ var editAttContext = { studentId: null, dateStr: null };
         return;
       }
 
-      if (q.length < 2) {
-        if (box) box.classList.add('hidden');
-        return;
-      }
 
       // Lấy ngay từ bộ nhớ đệm cachedAllStudents (không chờ mạng, hiển thị ngay lập tức)
       var sourceList = (cachedAllStudents.length > 0) ? cachedAllStudents : ((appData && appData.students) ? appData.students : []);
@@ -5720,6 +5745,12 @@ var editAttContext = { studentId: null, dateStr: null };
 
       // Sắp xếp lớp từ nhỏ đến lớn
       matches.sort(function(a, b) {
+        if (!isNumericQuery && queryWords.length === 1 && queryWords[0].length === 1) {
+          var exactWord = queryWords[0];
+          var aExact = removeVietnameseTones(cleanName(a.name)).toLowerCase().split(/\s+/).some(function(w) { return w === exactWord; });
+          var bExact = removeVietnameseTones(cleanName(b.name)).toLowerCase().split(/\s+/).some(function(w) { return w === exactWord; });
+          if (aExact !== bExact) return aExact ? -1 : 1;
+        }
         var clsA = String(a.className || a.grade || '').trim();
         var clsB = String(b.className || b.grade || '').trim();
         var numA = parseInt(clsA.replace(/\D/g, ''), 10) || parseInt(String(a.grade || '').replace(/\D/g, ''), 10) || 99;
@@ -5757,27 +5788,27 @@ var editAttContext = { studentId: null, dateStr: null };
           var stuList = groupedByClass[cls];
           var rowsHtml = stuList.map(function(s) {
             var cId = formatStudentId(s.id);
-            return '<button type="button" onclick="loginDirectlyAsParentOfStudent(\'' + s.id + '\')" class="w-full px-3 py-2.5 text-left bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-colors flex items-center gap-2 cursor-pointer">' +
-              '<span class="min-w-0 flex-1 text-[14px] sm:text-[15px] leading-[1.35] font-bold text-slate-900 break-words">' + s.name + '</span>' +
-              '<span class="shrink-0 inline-flex items-center gap-1.5">' +
-                '<span class="text-[10px] sm:text-[11px] font-medium text-slate-500 whitespace-nowrap">Mã: <b class="font-mono font-bold text-emerald-700">' + cId + '</b></span>' +
-                '<span aria-hidden="true" class="h-8 w-8 sm:h-9 sm:w-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs"><i class="fa-solid fa-arrow-right text-xs"></i></span>' +
+            return '<button type="button" onclick="loginDirectlyAsParentOfStudent(\'' + s.id + '\')" class="w-full px-2.5 py-1.5 sm:py-2 text-left bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-colors flex items-center gap-1.5 cursor-pointer">' +
+              '<span class="min-w-0 flex-1 text-[13px] sm:text-[14px] leading-[1.3] font-semibold text-slate-900 break-words">' + s.name + '</span>' +
+              '<span class="shrink-0 inline-flex items-center gap-1">' +
+                '<span class="text-[10px] font-medium text-slate-500 whitespace-nowrap">Mã: <b class="font-mono font-bold text-emerald-700">' + cId + '</b></span>' +
+                '<span aria-hidden="true" class="h-7 w-7 sm:h-8 sm:w-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs"><i class="fa-solid fa-arrow-right text-xs"></i></span>' +
               '</span>' +
             '</button>';
           }).join('');
 
-          return '<div class="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs bg-white">' +
-            '<div class="bg-[#edf3ff] px-3 py-2 text-[12px] sm:text-[13px] font-bold text-[#0b2447] flex items-center justify-between border-b border-slate-200">' +
+          return '<div class="border border-slate-200 rounded-xl overflow-hidden shadow-2xs bg-white">' +
+            '<div class="bg-[#edf3ff] px-2.5 py-1.5 text-[12px] font-bold text-[#0b2447] flex items-center justify-between border-b border-slate-200">' +
               '<span><i class="fa-solid fa-graduation-cap text-emerald-600 mr-1.5"></i> LỚP ' + cls + '</span>' +
-              '<span class="text-[11px] font-semibold text-slate-500 rounded-full bg-white/70 px-2 py-0.5">' + stuList.length + ' HS</span>' +
+              '<span class="text-[10px] font-semibold text-slate-500 rounded-full bg-white/70 px-1.5 py-0.5">' + stuList.length + ' HS</span>' +
             '</div>' +
             '<div class="divide-y divide-slate-100">' + rowsHtml + '</div>' +
           '</div>';
         }).join('');
 
-        box.className = 'mt-3 space-y-3 text-left';
+        box.className = 'mt-2 space-y-2 text-left';
         box.innerHTML =
-          '<div class="px-3 py-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-[12px] sm:text-[13px] leading-snug font-bold text-emerald-800 text-center shadow-2xs">' +
+          '<div class="px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[12px] leading-snug font-semibold text-emerald-800 text-center shadow-2xs">' +
             '👇 Bấm vào tên học sinh để xem học phí và thông tin học tập (' + matches.length + ' em):' +
           '</div>' +
           groupsHtml;
