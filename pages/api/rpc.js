@@ -857,6 +857,9 @@ export default async function handler(req, res) {
       }
 
       case 'getPublicStudentDirectory': {
+        const avatarRequest = Promise.resolve(supabase.from('cau_hinh')
+          .select('key').in('loai', ['AVATARURL', 'AVATAR'])
+          .order('id', { ascending: false }).limit(10));
         const students = [];
         for (let offset = 0;;offset += 1000) {
           const {data,error} = await supabase.from('hoc_sinh')
@@ -881,8 +884,12 @@ export default async function handler(req, res) {
           }
           if (data.length < 1000) break;
         }
+        const { data: avatarRows, error: avatarErr } = await avatarRequest;
+        const avatarUrl = !avatarErr && Array.isArray(avatarRows)
+          ? String((avatarRows.find(row => typeof row.key === 'string' && row.key.length > 20) || {}).key || '')
+          : '';
         res.setHeader('Cache-Control','no-store');
-        return res.json({result:students});
+        return res.json({result:{students,avatarUrl}});
       }
 
       case 'getInitialData': {
@@ -1397,13 +1404,25 @@ export default async function handler(req, res) {
         } else {
           [token, avatarDataUrl] = args;
         }
-        const { data: existing } = await supabase.from('cau_hinh').select('id').eq('loai', 'AVATARURL').limit(1);
+        const { data: existing, error: lookupErr } = await supabase.from('cau_hinh')
+          .select('id,loai').in('loai', ['AVATARURL', 'AVATAR']);
+        if (lookupErr) throw new Error('Không kiểm tra được ảnh đại diện: ' + lookupErr.message);
         if (existing && existing.length > 0) {
-          await supabase.from('cau_hinh').update({ key: avatarDataUrl }).eq('id', existing[0].id);
+          const ids = existing.map(row => row.id);
+          const { data: saved, error: updateErr } = await supabase.from('cau_hinh')
+            .update({ key: avatarDataUrl }).in('id', ids).select('id');
+          if (updateErr || !saved || saved.length !== ids.length) {
+            throw new Error('Không cập nhật đủ ảnh đại diện: ' + (updateErr?.message || 'chưa xác nhận ghi'));
+          }
         } else {
-          await supabase.from('cau_hinh').insert({ loai: 'AVATARURL', key: avatarDataUrl, thang: '', muc_gia: 0 });
+          const { data: saved, error: insertErr } = await supabase.from('cau_hinh')
+            .insert({ loai: 'AVATARURL', key: avatarDataUrl, thang: '', muc_gia: 0 }).select('id');
+          if (insertErr || !saved || saved.length !== 1) {
+            throw new Error('Không tạo được ảnh đại diện: ' + (insertErr?.message || 'chưa xác nhận ghi'));
+          }
         }
         const data = await getInitialData(supabase, token);
+        if (data.avatarUrl !== avatarDataUrl) throw new Error('Ảnh chưa được xác nhận khi đọc lại từ Supabase');
         return res.json({ result: data });
       }
 
