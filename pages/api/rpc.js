@@ -1033,6 +1033,18 @@ export default async function handler(req, res) {
           p_actor:String(actor.name||actor.username||'Admin')
         });
         if(error || !written)throw new Error('Không cập nhật được hồ sơ và lịch sử chuyển lớp: '+(error?.message||''));
+        if(Object.prototype.hasOwnProperty.call(studentData,'nguoi_gioi_thieu')) {
+          const rawReferrer=String(studentData.nguoi_gioi_thieu??'').trim();
+          if(rawReferrer && !/^\d{1,3}$/.test(rawReferrer))
+            throw new Error('Mã người giới thiệu phải là mã học sinh hợp lệ.');
+          const referrerId=rawReferrer ? formatStudentId(rawReferrer) : '';
+          const {data:updatedReferral,error:referralError}=await supabase.from('hoc_sinh')
+            .update({nguoi_gioi_thieu:referrerId}).eq('ma_hs',targetId)
+            .select('ma_hs,nguoi_gioi_thieu');
+          if(referralError || !updatedReferral || updatedReferral.length!==1 ||
+             String(updatedReferral[0].nguoi_gioi_thieu||'').trim()!==referrerId)
+            throw new Error('Chưa lưu được người giới thiệu: '+(referralError?.message||'không xác nhận được dữ liệu đã ghi'));
+        }
         if(!studentData.isRestore && studentInactive_({ghi_chu:updatePayload.ghi_chu}))await revokeStudentSessions_(supabase,targetId);
         if(mrvyPromotionWaiting_(updatePayload.lop))await clearStudentDataFromDB_(supabase,targetId);
         return res.json({result:await getInitialData(supabase,token)});
